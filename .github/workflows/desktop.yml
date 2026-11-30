@@ -65,6 +65,7 @@ jobs:
           mkdir "$RUNNER_TEMP/diandian-dmg"
           hdiutil attach release/*/*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/diandian-dmg"
           trap 'hdiutil detach "$RUNNER_TEMP/diandian-dmg"' EXIT
+          test -f "$RUNNER_TEMP/diandian-dmg/打不开怎么办.txt"
           contents="$RUNNER_TEMP/diandian-dmg/点点读书.app/Contents"
           node scripts/smoke-installer.mjs "$contents/MacOS/点点读书" "$contents/Resources"
       - name: Install and launch the Windows app

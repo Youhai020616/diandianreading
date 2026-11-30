@@ -268,8 +268,8 @@ const ZH: SiteCopy = {
     title: "常见问题",
     items: [
       {
-        q: "为什么提示「无法验证开发者」？",
-        a: "安装包还没有经过 Apple 签名和公证。先打开一次，再到「系统设置 → 隐私与安全性」点「仍要打开」；也可以在终端执行 xattr -dr com.apple.quarantine \"/Applications/点点读书.app\"。",
+        q: "为什么提示「无法验证开发者」或「已损坏」？",
+        a: "安装包还没有经过 Apple 签名和公证（安装包内也附带了「打不开怎么办.txt」）。先打开一次，再到「系统设置 → 隐私与安全性」点「仍要打开」；如提示已损坏，可在终端执行 xattr -cr \"/Applications/点点读书.app\"（权限不足时前面加 sudo）。",
       },
       {
         q: "支持哪些电脑？",
@@ -438,8 +438,8 @@ const EN: SiteCopy = {
     title: "FAQ",
     items: [
       {
-        q: "Why does macOS say it can't verify the developer?",
-        a: "The installer is not yet signed or notarized by Apple. Try to open it once, then click Open Anyway in System Settings → Privacy & Security, or run xattr -dr com.apple.quarantine \"/Applications/点点读书.app\" in Terminal.",
+        q: "Why does macOS say it can't verify the developer or the app is damaged?",
+        a: "The installer is not yet signed or notarized by Apple (the DMG also includes a quick guide inside). Try to open it once, then click Open Anyway in System Settings → Privacy & Security, or run xattr -cr \"/Applications/点点读书.app\" in Terminal (prefix with sudo if prompted for permissions).",
       },
       {
         q: "Is the app in English?",
