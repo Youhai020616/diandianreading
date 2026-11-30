@@ -25,6 +25,7 @@ interface LocalReaderProps {
   modelSettings: PublicModelSettings | null;
   onOpenModelSettings(): void;
   onBack(): void;
+  onMinimize?(): void;
   onAsk(quote: string, title: string): void;
   onNotesChanged(): void;
   onTitle?(title: string): void;
@@ -89,7 +90,7 @@ export function LocalReader(props: LocalReaderProps) {
 }
 
 function ReaderSession({
-  file, initialLocator, railOpen, onToggleRail, onBack, onAsk, onNotesChanged, onTitle, onRetry,
+  file, initialLocator, railOpen, onToggleRail, onBack, onMinimize, onAsk, onNotesChanged, onTitle, onRetry,
   modelSettings, onOpenModelSettings,
 }: LocalReaderProps & { onRetry(): void }) {
   const [appearance, setAppearance] = useState(getPreferences);
@@ -406,6 +407,19 @@ function ReaderSession({
           aria-expanded={panel === "notes"} onClick={() => togglePanel("notes")}><IconSquarePen size={16} /><span>笔记</span></button>
         <button ref={appearanceButton} type="button" className="lr-tool lr-aa" title="阅读设置" aria-label="阅读设置" disabled={!info || !!error}
           aria-expanded={panel === "appearance"} onClick={() => togglePanel("appearance")}>Aa</button>
+        {onMinimize && (
+          <button
+            type="button"
+            className="lr-tool"
+            title="收起到底栏回到书房（⌘⇧B）"
+            aria-label="收起阅读器"
+            onClick={onMinimize}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 8.5H12.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+          </button>
+        )}
       </div>
     </header>
 
