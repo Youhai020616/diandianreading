@@ -1,6 +1,6 @@
 /** The window.diandian API exposed by electron/preload.ts. */
 import type { AgentEvent, AppInfo, AvailableModelsResult, ChatSessionDetail, ChatSessionSummary, PublicModelSettings, SafetyMode, StyleDistillSuggestion, TwinProfileState } from "./agent";
-import type { AppMenuActionEvent, AppQuickActionEvent, PetQuickQuoteEvent, PetWindowMode, PetWindowState } from "./app";
+import type { AppMenuActionEvent, AppQuickActionEvent, LocalWeatherSnapshot, PetQuickQuoteEvent, PetWindowMode, PetWindowState } from "./app";
 import type { BrowserStateSnapshot, CookieImportPreview, PageContentSnapshot, PublicLocalBrowserProfile, ReadingSiteGroupId, ReadingSiteGroupSummary } from "./browser";
 import type { CardTemplateMeta, CarouselDeckPayload, CarouselSlide, ConceptVisualPayload, MonthlyPosterPayload, ReadingCardPayload } from "./cards";
 import type { BookMetadataSearchResult, BookRecord, BookSource, DraftKind, DraftRecord, HighlightRecord, ImportNotesResult, NotebookItemKind, NotebookRecord, ObsidianExportOutcome, ObsidianVaultCandidate, ReadingStatsSummary, RecallHighlightItem, RelatedHighlightItem, RevisionAuthorKind, WeReadNotebookBook, WeReadSyncOutcome } from "./library";
@@ -11,6 +11,12 @@ export interface DesktopBridgeApi {
   app: {
     info(): Promise<AppInfo>;
     setTheme(theme: "light" | "dark"): Promise<{ theme: "light" | "dark" }>;
+    capturePane(input: {
+      kind: "window" | "browser" | "browser-bottom";
+      rect: { x: number; y: number; width: number; height: number };
+      toolbarHeight?: number;
+    }): Promise<{ dataUrl: string | null; toolbarDataUrl?: string | null }>;
+    getLocalWeather(input?: { city?: string; forceRefresh?: boolean }): Promise<LocalWeatherSnapshot>;
     onThemeChanged(callback: (payload: { theme: "light" | "dark" }) => void): () => void;
     onQuickAction(callback: (payload: AppQuickActionEvent) => void): () => void;
     onMenuAction(callback: (payload: AppMenuActionEvent) => void): () => void;

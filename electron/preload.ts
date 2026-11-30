@@ -10,6 +10,13 @@ const desktopApi = {
   app: {
     info: () => ipcRenderer.invoke("app:info"),
     setTheme: (theme: "light" | "dark") => ipcRenderer.invoke("app:set-theme", theme),
+    capturePane: (input: {
+      kind: "window" | "browser" | "browser-bottom";
+      rect: { x: number; y: number; width: number; height: number };
+      toolbarHeight?: number;
+    }) => ipcRenderer.invoke("app:capture-pane", input),
+    getLocalWeather: (input?: { city?: string; forceRefresh?: boolean }) =>
+      ipcRenderer.invoke("app:get-local-weather", input),
     onThemeChanged: (callback: (payload: { theme: "light" | "dark" }) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: { theme: "light" | "dark" }) => callback(payload);
       ipcRenderer.on("app:theme-changed", listener);
