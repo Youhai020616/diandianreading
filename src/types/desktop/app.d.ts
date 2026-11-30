@@ -29,3 +29,34 @@ export interface PetQuickQuoteEvent {
   url?: string;
   source: "selection" | "shortcut";
 }
+
+export type WeatherCondition =
+  | "clear"
+  | "partly-cloudy"
+  | "overcast"
+  | "fog"
+  | "rain"
+  | "storm"
+  | "snow";
+
+export type SolarPhase = "dawn" | "day" | "sunset" | "night";
+
+export interface LocalWeatherSnapshot {
+  ok: boolean;
+  source: "live" | "fallback";
+  city: string;
+  region?: string;
+  temperatureC: number | null;
+  apparentC?: number;
+  humidity?: number;
+  windKmh?: number;
+  condition: WeatherCondition;
+  conditionLabel: string;
+  rainIntensity: number;
+  cloudCover?: number;
+  solarPhase: SolarPhase;
+  isDay: boolean;
+  sunrise?: string;
+  sunset?: string;
+  fetchedAt: number;
+}

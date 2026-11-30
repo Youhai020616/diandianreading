@@ -1596,6 +1596,7 @@ class PullCord {
     if (!W || !H) return;
     const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
     const same = this.lay && this.W === W && this.H === H && this.dpr === dpr && this.layKey === `${this.o.shade}|${this.o.cord}`;
+    if (same && this.cache.size > 0 && this.mask) return;
     this.W = W;
     this.H = H;
     this.dpr = dpr;

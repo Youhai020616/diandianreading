@@ -8,10 +8,21 @@ import type {
   PublicModelSettings,
   SafetyMode,
 } from "../types/desktop";
+import type { ModulePaneId } from "../app/workspaceLayout";
+import brandLogoUrl from "../assets/brand/logo-small.svg";
 import { DockedAskBar, type ContextAttachment } from "./DockedAskBar";
-import { IconArrowUp, IconHistory, IconPanelRight, IconSquarePen } from "./Icons";
+import { IconArrowUp, IconHistory, IconSquarePen } from "./Icons";
+import { PaneDragGrip, PaneWindowControls } from "./PaneWindowControls";
 import {
-  cleanReadablePageTitle, deriveSessionTitle, STARTERS, type ChatMessage, type PendingPromptPayload,
+  CHAT_SESSIONS_SYNC_EVENT,
+  cleanReadablePageTitle,
+  deriveSessionTitle,
+  getActiveAgentTurnOwner,
+  setActiveAgentTurnOwner,
+  STARTERS,
+  type ChatMessage,
+  type ChatSessionsSyncDetail,
+  type PendingPromptPayload,
 } from "./askPanel/askPanelShared";
 import { ChatHistoryPopover } from "./askPanel/ChatHistoryPopover";
 import { ChatMessageItem } from "./askPanel/ChatMessageItem";
@@ -28,6 +39,15 @@ interface LeftWorkspaceProps {
   safetyMode: SafetyMode;
   autoContext: ContextAttachment | null;
   pendingPrompt: PendingPromptPayload | null;
+  padTrafficLights?: boolean;
+  canMoveLeft?: boolean;
+  canMoveRight?: boolean;
+  canMinimize?: boolean;
+  onMoveLeft?: () => void;
+  onMoveRight?: () => void;
+  onMinimize?: () => void;
+  onDragStart?: (id: ModulePaneId, e: React.PointerEvent<HTMLButtonElement>) => void;
+  onRunningChange?: (running: boolean) => void;
   onConsumePendingPrompt: () => void;
   onClose: () => void;
   onOpenSettings: () => void;
@@ -46,6 +66,15 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
   safetyMode,
   autoContext,
   pendingPrompt,
+  padTrafficLights = false,
+  canMoveLeft = false,
+  canMoveRight = false,
+  canMinimize = true,
+  onMoveLeft,
+  onMoveRight,
+  onMinimize,
+  onDragStart,
+  onRunningChange,
   onConsumePendingPrompt,
   onClose,
   onOpenSettings,
@@ -58,6 +87,10 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    onRunningChange?.(running);
+  }, [running, onRunningChange]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savingDraftMsgId, setSavingDraftMsgId] = useState<string | null>(null);
   const [savedDraftByMsgId, setSavedDraftByMsgId] = useState<Record<string, string>>({});
@@ -138,6 +171,20 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
     void refreshSessions();
   }, [refreshSessions]);
 
+  const handleOpenSessionRef = useRef<((sessionId: string) => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    const onSync = (ev: Event) => {
+      void refreshSessions();
+      const detail = (ev as CustomEvent<ChatSessionsSyncDetail | undefined>).detail;
+      if (detail?.openSessionId && handleOpenSessionRef.current) {
+        void handleOpenSessionRef.current(detail.openSessionId);
+      }
+    };
+    window.addEventListener(CHAT_SESSIONS_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(CHAT_SESSIONS_SYNC_EVENT, onSync);
+  }, [refreshSessions]);
+
   const activeAutoContext =
     autoContext && autoContext.id !== dismissedAutoId && !attachments.some((a) => a.id === autoContext.id)
       ? autoContext
@@ -188,6 +235,7 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
         ...(contextLabels && contextLabels.length > 0 ? { contexts: contextLabels } : {}),
       };
       const assistantId = `a_${Date.now() + 1}`;
+      setActiveAgentTurnOwner("main");
       activeAssistantIdRef.current = assistantId;
       sendingRef.current = true;
       setRunning(true);
@@ -365,6 +413,9 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
       }
       if (ev.kind === "final") {
         const targetId = activeAssistantIdRef.current;
+        if (!targetId && getActiveAgentTurnOwner() !== "main") {
+          return;
+        }
         activeAssistantIdRef.current = null;
         if (ev.sessionId) {
           harnessSessionIdRef.current = ev.sessionId;
@@ -403,6 +454,10 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
       if (ev.kind === "error") {
         setRunning(false);
         sendingRef.current = false;
+        const targetId = activeAssistantIdRef.current;
+        if (!targetId && getActiveAgentTurnOwner() !== "main") {
+          return;
+        }
         activeAssistantIdRef.current = null;
         if (ev.sessionId) {
           harnessSessionIdRef.current = ev.sessionId;
@@ -513,6 +568,7 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
       onNotify(error instanceof Error ? error.message : "加载历史对话失败", "error");
     }
   };
+  handleOpenSessionRef.current = handleOpenSession;
 
   const handleDeleteSession = async (e: React.MouseEvent, sessionId: string) => {
     e.stopPropagation();
@@ -558,6 +614,7 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
     <DockedAskBar
       compact
       surfDrawer
+      headerSlot={contextZoneNode}
       value={input}
       onChange={setInput}
       focusSignal={composerFocusTick}
@@ -591,9 +648,12 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
 
   return (
     <div className="chat-view ai-drawer-inner">
-      {/* Deta Surf Minimalist Borderless Drawer Header */}
-      <header className="ai-drawer-header">
+      {/* Modular Co-Reading Drawer Header */}
+      <header className={`ai-drawer-header ${padTrafficLights ? "has-traffic-lights" : ""}`}>
         <div className="ai-drawer-header-left" ref={historyRef}>
+          {onDragStart && (
+            <PaneDragGrip paneId="ai" label="问点点" onDragStart={onDragStart} />
+          )}
           <button
             type="button"
             className="ai-header-icon-btn ai-header-new-chat"
@@ -615,14 +675,6 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
           >
             <IconHistory size={15} />
           </button>
-          <button
-            type="button"
-            className="ai-header-icon-btn"
-            onClick={onClose}
-            title="收起问点点（快捷键 ⌘L）"
-          >
-            <IconPanelRight size={15} />
-          </button>
 
           {historyOpen && (
             <ChatHistoryPopover
@@ -637,15 +689,32 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
         </div>
 
         <span className="ai-drawer-brand-whisper">问点点</span>
-        <div className="ai-drawer-header-spacer" />
+
+        <PaneWindowControls
+          paneLabel="问点点"
+          shortcut="⌘L"
+          canMoveLeft={canMoveLeft}
+          canMoveRight={canMoveRight}
+          canMinimize={canMinimize}
+          onMoveLeft={onMoveLeft ?? (() => {})}
+          onMoveRight={onMoveRight ?? (() => {})}
+          onMinimize={onMinimize ?? onClose}
+        />
       </header>
 
       {isEmpty ? (
-        /* New Chat Centered Stage: Active Context + Centered Composer + Recommended Cards Below */
+        /* New Chat Centered Stage: Calm Brand Hero + Unified Composer Card + Responsive Starter Grid */
         <div className="ai-empty-stage">
           <div className="ai-empty-center-stack">
+            <div className="ai-empty-hero">
+              <img src={brandLogoUrl} alt="" className="ai-empty-hero-mark" draggable={false} />
+              <div className="ai-empty-hero-copy">
+                <h2 className="ai-empty-hero-title">问点点</h2>
+                <p className="ai-empty-hero-sub">陪你跨书拆解观点、整理划线、写下有温度的文字</p>
+              </div>
+            </div>
+
             <div className="ai-empty-composer-block">
-              {contextZoneNode}
               {askBarNode}
             </div>
 
@@ -680,7 +749,7 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
           </div>
         </div>
       ) : (
-        /* Active Chat Mode: Scrollable Messages + Bottom Composer with its attached context */
+        /* Active Chat Mode: Scrollable Messages + Centered Sculpted Bottom Composer */
         <>
           <div className="chat-messages ai-drawer-messages" ref={listRef} onScroll={handleListScroll}>
             {messages.map((m) => (
@@ -710,19 +779,20 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
           <div className="ai-docked-composer">
             {!atBottom && (
               <button type="button" className="ai-jump-latest" onClick={scrollToLatest} aria-label="回到最新消息">
-                <IconArrowUp size={14} style={{ transform: "rotate(180deg)" }} />
+                <IconArrowUp size={13} style={{ transform: "rotate(180deg)" }} />
                 <span>{running ? "查看最新回复" : "回到底部"}</span>
               </button>
             )}
-            {suggestedSubject && (
-              <div className="ai-context-switch" role="status">
-                <span>正在看<strong>{suggestedSubject}</strong>，要为它开一个新对话吗？</span>
-                <button type="button" onClick={() => void handleReset()}>新对话</button>
-                <button type="button" className="ghost" onClick={() => setDismissedSuggestion(suggestedSubject)}>继续当前</button>
-              </div>
-            )}
-            {contextZoneNode}
-            {askBarNode}
+            <div className="ai-docked-composer-rail">
+              {suggestedSubject && (
+                <div className="ai-context-switch" role="status">
+                  <span>正在看<strong>{suggestedSubject}</strong>，要为它开一个新对话吗？</span>
+                  <button type="button" onClick={() => void handleReset()}>新对话</button>
+                  <button type="button" className="ghost" onClick={() => setDismissedSuggestion(suggestedSubject)}>继续当前</button>
+                </div>
+              )}
+              {askBarNode}
+            </div>
           </div>
         </>
       )}

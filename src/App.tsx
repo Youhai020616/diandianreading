@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   BookRecord,
   BrowserStateSnapshot,
@@ -37,10 +37,25 @@ import { StudioView } from "./components/StudioView";
 import { WeReadQrModal } from "./components/WeReadQrModal";
 import { PullCordLamp } from "./components/ui/pull-cord-lamp";
 import { SurfRail, type SurfRailNavItem } from "./components/SurfRail";
+import { StudyDesktop } from "./components/desktop/StudyDesktop";
+import {
+  buildCapturedPaneCanvas,
+  buildFallbackPaneCanvas,
+  PaneGenieLayer,
+  type PaneGenieFlight,
+  type RectSnapshot,
+} from "./components/PaneGenieLayer";
+import { WorkspaceDock } from "./components/WorkspaceDock";
 import { WorkspaceTopbar } from "./components/WorkspaceTopbar";
 import {
-  buildNotebookPromptSummary, DEFAULT_AI_WIDTH, DEFAULT_RAIL_WIDTH, isStartPageTabUrl, TAB_LABELS, type StudioTab,
+  buildNotebookPromptSummary, DEFAULT_RAIL_WIDTH, isStartPageTabUrl, TAB_LABELS, type StudioTab,
 } from "./app/workspace";
+import {
+  canMovePane,
+  MODULE_PANE_IDS,
+  PANE_LABELS,
+  type ModulePaneId,
+} from "./app/workspaceLayout";
 import { cleanQuoteDraftTitle, prepareDraftFromAssistantReply } from "./lib/draftCleanup";
 import type { WeReadAuthRequest } from "./lib/wereadAuth";
 import { formatUserError } from "./utils/formatError";
@@ -57,20 +72,675 @@ export const App: React.FC = () => {
     if (title) setReaderTabs(tabs => tabs.map(tab => tab.filePath === readerPath ? { ...tab, title } : tab));
   }, [readerPath]);
   const setActiveTab = useCallback((tab: StudioTab) => {
+    minimizedReaderRef.current = null;
     setReaderTarget(null);
     setWorkspaceTab(tab);
   }, []);
   const { theme, lampPulse, lampDockRef, handleLampThemeChange } = useAppTheme();
-  const [routerInitialSection, setRouterInitialSection] = useState<"twin" | "obsidian" | "router">("router");
+  const [routerInitialSection, setRouterInitialSection] = useState<"twin" | "obsidian" | "router" | "themes">("router");
   const [modelSettings, setModelSettings] = useState<PublicModelSettings | null>(null);
   const [safetyMode, setSafetyMode] = useState<SafetyMode>("confirm");
   const [browserState, setBrowserState] = useState<BrowserStateSnapshot | null>(null);
 
-  // Surf layout visibility & resizable widths
+  // Modular tiling layout: reorderable panes, minimize-to-Dock states & proportional splits
   const {
-    railOpen, setRailOpen, railWidth, setRailWidth, workspaceOpen, setWorkspaceOpen, browserOpen, setBrowserOpen,
-    aiOpen, setAiOpen, aiWidth, setAiWidth, leftWidth, effectiveLeftWidth, resetLeftWidth, railDrag, splitDrag, aiDrag,
+    railOpen,
+    setRailOpen,
+    railWidth,
+    setRailWidth,
+    paneOrder,
+    paneOpen,
+    visiblePanes,
+    panePixelWidths,
+    workspaceOpen,
+    setWorkspaceOpen,
+    browserOpen,
+    setBrowserOpen,
+    aiOpen,
+    setAiOpen,
+    togglePane,
+    minimizePane,
+    movePane,
+    reorderPane,
+    resetWeights,
+    railDrag,
+    handle0Dragging,
+    handle1Dragging,
+    startPairDragProps,
   } = useWorkspaceLayout();
+
+  const [draggingPane, setDraggingPane] = useState<ModulePaneId | null>(null);
+  const [browserDragPreview, setBrowserDragPreview] = useState<string | null>(null);
+  const [browserDragSettling, setBrowserDragSettling] = useState(false);
+  const [browserBoundsNonce, setBrowserBoundsNonce] = useState(0);
+  const browserSettleTimerRef = useRef<number | null>(null);
+  const [aiRunning, setAiRunning] = useState(false);
+
+  // Live pointer-driven magnetic FLIP reordering state
+  const stageRef = useRef<HTMLElement | null>(null);
+  const flipBeforeLeftsRef = useRef<Partial<Record<ModulePaneId, number>> | null>(null);
+  const visiblePanesRef = useRef(visiblePanes);
+  visiblePanesRef.current = visiblePanes;
+  const activePaneDragRef = useRef<{
+    id: ModulePaneId;
+    pointerId: number;
+    startClientX: number;
+    prevClientX: number;
+    lastSwapAt: number;
+    grabOffsetX: number;
+    paneWidth: number;
+    stageLeft: number;
+    stageRight: number;
+    activated: boolean;
+    currentVisualLeft: number;
+  } | null>(null);
+  const paneOrderRef = useRef(paneOrder);
+  paneOrderRef.current = paneOrder;
+
+  // Real-pixel macOS Dock Genie open/minimize animation state & snapshot cache
+  const paneRefs = useRef<Partial<Record<ModulePaneId, HTMLElement | null>>>({});
+  const readerPaneRef = useRef<HTMLDivElement | null>(null);
+  const minimizedReaderRef = useRef<{ file: DownloadedBookFile; cfi?: string } | null>(null);
+  const dockItemRefs = useRef<Partial<Record<ModulePaneId, HTMLButtonElement | null>>>({});
+  const paneSnapshotCacheRef = useRef<Partial<Record<ModulePaneId, HTMLCanvasElement>>>({});
+  const capturingPaneRef = useRef<Set<ModulePaneId>>(new Set());
+  const pendingRestoreGenieRef = useRef<Set<ModulePaneId>>(new Set());
+  const genieFlightSeqRef = useRef(1);
+  const browserGenieTimerRef = useRef<number | null>(null);
+  const [genieFlights, setGenieFlights] = useState<PaneGenieFlight[]>([]);
+  const [veiledPanes, setVeiledPanes] = useState<Partial<Record<ModulePaneId, boolean>>>({});
+  const [browserGenieRestoring, setBrowserGenieRestoring] = useState(false);
+  const [browserGenieHoldBounds, setBrowserGenieHoldBounds] = useState(false);
+  const browserHoldTimerRef = useRef<number | null>(null);
+
+  // Auto-hide floating macOS Dock: hidden by default, pops up on bottom hover or briefly peeks on minimize/restore
+  const [dockHovered, setDockHovered] = useState(false);
+  const [dockPeeking, setDockPeeking] = useState(false);
+  const [dockIconDragging, setDockIconDragging] = useState(false);
+  const dockLeaveTimerRef = useRef<number | null>(null);
+  const dockPeekTimerRef = useRef<number | null>(null);
+
+  const handleDockHotzoneEnter = useCallback(() => {
+    if (dockLeaveTimerRef.current !== null) {
+      window.clearTimeout(dockLeaveTimerRef.current);
+      dockLeaveTimerRef.current = null;
+    }
+    setDockHovered(true);
+  }, []);
+
+  const handleDockMouseLeave = useCallback(() => {
+    if (dockLeaveTimerRef.current !== null) window.clearTimeout(dockLeaveTimerRef.current);
+    dockLeaveTimerRef.current = window.setTimeout(() => {
+      dockLeaveTimerRef.current = null;
+      setDockHovered(false);
+    }, 320);
+  }, []);
+
+  const peekDock = useCallback((durationMs = 1050) => {
+    if (dockPeekTimerRef.current !== null) window.clearTimeout(dockPeekTimerRef.current);
+    setDockPeeking(true);
+    dockPeekTimerRef.current = window.setTimeout(() => {
+      dockPeekTimerRef.current = null;
+      setDockPeeking(false);
+    }, durationMs);
+  }, []);
+
+  const dockVisible = dockHovered || dockPeeking || dockIconDragging;
+
+  const registerDockItemRef = useCallback((id: ModulePaneId, el: HTMLButtonElement | null) => {
+    dockItemRefs.current[id] = el;
+  }, []);
+
+  const handleGenieComplete = useCallback((flight: PaneGenieFlight) => {
+    setGenieFlights((prev) => prev.filter((item) => item.id !== flight.id));
+    if (flight.direction === "restore") {
+      setVeiledPanes((prev) => {
+        if (!prev[flight.paneId]) return prev;
+        const next = { ...prev };
+        delete next[flight.paneId];
+        return next;
+      });
+      if (flight.paneId === "browser") {
+        if (browserGenieTimerRef.current !== null) {
+          window.clearTimeout(browserGenieTimerRef.current);
+          browserGenieTimerRef.current = null;
+        }
+        setBrowserGenieRestoring(false);
+      }
+    }
+  }, []);
+
+  const getDockTargetRect = useCallback((id: ModulePaneId): RectSnapshot | null => {
+    const raw = dockItemRefs.current[id]?.getBoundingClientRect();
+    if (!raw || raw.width < 8 || raw.height < 8) return null;
+    // Clamp top to the Dock's resting visible bottom row so Genie always aims accurately even when Dock starts hidden.
+    return {
+      left: raw.left,
+      top: Math.min(raw.top, window.innerHeight - 58),
+      width: raw.width,
+      height: raw.height,
+    };
+  }, []);
+
+  const minimizePaneWithGenie = useCallback(
+    async (id: ModulePaneId) => {
+      const canClose = reading ? id === "ai" && aiOpen : paneOpen[id];
+      if (!canClose) {
+        minimizePane(id);
+        return;
+      }
+
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const el = paneRefs.current[id];
+      const rawPane = el?.getBoundingClientRect();
+      const dockRect = getDockTargetRect(id);
+
+      if (reducedMotion || !rawPane || rawPane.width < 20 || rawPane.height < 20 || !dockRect) {
+        minimizePane(id);
+        return;
+      }
+
+      if (capturingPaneRef.current.has(id)) return;
+      capturingPaneRef.current.add(id);
+
+      const paneRect: RectSnapshot = {
+        left: rawPane.left,
+        top: rawPane.top,
+        width: rawPane.width,
+        height: rawPane.height,
+      };
+
+      const hideDockForCapture = id !== "browser";
+      try {
+        if (hideDockForCapture) {
+          document.body.classList.add("is-capturing-genie");
+          // Wait two paint frames so the floating Dock & tooltip disappear before Electron captures pixels
+          await new Promise<void>((resolve) =>
+            window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())),
+          );
+        }
+
+        const captured = await window.diandian.app
+          .capturePane({
+            kind: id === "browser" ? "browser" : "window",
+            rect: { x: paneRect.left, y: paneRect.top, width: paneRect.width, height: paneRect.height },
+            toolbarHeight: 38,
+          })
+          .catch(() => ({ dataUrl: null }));
+
+        if (hideDockForCapture) {
+          document.body.classList.remove("is-capturing-genie");
+        }
+
+        const sourceCanvas = await buildCapturedPaneCanvas(
+          paneRect,
+          captured,
+          PANE_LABELS[id],
+          theme === "dark",
+        );
+        paneSnapshotCacheRef.current[id] = sourceCanvas;
+
+        if (id === "browser") {
+          if (browserGenieTimerRef.current !== null) {
+            window.clearTimeout(browserGenieTimerRef.current);
+            browserGenieTimerRef.current = null;
+          }
+          setBrowserGenieRestoring(false);
+        } else if (paneOpen.browser && !reading) {
+          if (browserHoldTimerRef.current !== null) window.clearTimeout(browserHoldTimerRef.current);
+          setBrowserGenieHoldBounds(true);
+          browserHoldTimerRef.current = window.setTimeout(() => {
+            browserHoldTimerRef.current = null;
+            setBrowserGenieHoldBounds(false);
+          }, 530);
+        }
+
+        peekDock(1050);
+        const flight: PaneGenieFlight = {
+          id: genieFlightSeqRef.current++,
+          paneId: id,
+          direction: "minimize",
+          sourceCanvas,
+          paneRect,
+          dockRect,
+          isDark: theme === "dark",
+        };
+        setGenieFlights((prev) => [...prev.filter((f) => f.paneId !== id), flight]);
+        minimizePane(id);
+      } finally {
+        if (hideDockForCapture) {
+          document.body.classList.remove("is-capturing-genie");
+        }
+        capturingPaneRef.current.delete(id);
+      }
+    },
+    [aiOpen, getDockTargetRect, minimizePane, paneOpen, peekDock, reading, theme, visiblePanes.length],
+  );
+
+  const openPaneWithGenie = useCallback(
+    (id: ModulePaneId) => {
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      if (!reducedMotion) {
+        pendingRestoreGenieRef.current.add(id);
+        setVeiledPanes((prev) => ({ ...prev, [id]: true }));
+        if (id === "browser") {
+          if (browserGenieTimerRef.current !== null) window.clearTimeout(browserGenieTimerRef.current);
+          setBrowserGenieRestoring(true);
+          // Reveal WebContentsView right as the 560ms Genie canvas settles into full window bounds
+          browserGenieTimerRef.current = window.setTimeout(() => {
+            browserGenieTimerRef.current = null;
+            setBrowserGenieRestoring(false);
+          }, 515);
+        }
+      }
+      if (id === "workspace") setWorkspaceOpen(true);
+      else if (id === "browser") setBrowserOpen(true);
+      else setAiOpen(true);
+    },
+    [setAiOpen, setBrowserOpen, setWorkspaceOpen],
+  );
+
+  const minimizeReaderWithGenie = useCallback(async () => {
+    if (!readerTarget) return;
+    const targetSnapshot = readerTarget;
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const el = readerPaneRef.current;
+    const rawPane = el?.getBoundingClientRect();
+    const dockRect = getDockTargetRect("workspace");
+
+    if (reducedMotion || !rawPane || rawPane.width < 20 || rawPane.height < 20 || !dockRect) {
+      minimizedReaderRef.current = targetSnapshot;
+      setReaderTarget(null);
+      setWorkspaceOpen(false);
+      return;
+    }
+
+    if (capturingPaneRef.current.has("workspace")) return;
+    capturingPaneRef.current.add("workspace");
+
+    const paneRect: RectSnapshot = {
+      left: rawPane.left,
+      top: rawPane.top,
+      width: rawPane.width,
+      height: rawPane.height,
+    };
+
+    try {
+      document.body.classList.add("is-capturing-genie");
+      await new Promise<void>((resolve) =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())),
+      );
+
+      const captured = await window.diandian.app
+        .capturePane({
+          kind: "window",
+          rect: { x: paneRect.left, y: paneRect.top, width: paneRect.width, height: paneRect.height },
+          toolbarHeight: 44,
+        })
+        .catch(() => ({ dataUrl: null }));
+
+      document.body.classList.remove("is-capturing-genie");
+
+      const sourceCanvas = await buildCapturedPaneCanvas(
+        paneRect,
+        captured,
+        readerTitle || "本地阅读",
+        theme === "dark",
+      );
+      paneSnapshotCacheRef.current.workspace = sourceCanvas;
+      minimizedReaderRef.current = targetSnapshot;
+
+      peekDock(1050);
+      const flight: PaneGenieFlight = {
+        id: genieFlightSeqRef.current++,
+        paneId: "workspace",
+        direction: "minimize",
+        sourceCanvas,
+        paneRect,
+        dockRect,
+        isDark: theme === "dark",
+      };
+      setGenieFlights((prev) => [...prev.filter((f) => f.paneId !== "workspace"), flight]);
+      setReaderTarget(null);
+      setWorkspaceOpen(false);
+    } finally {
+      document.body.classList.remove("is-capturing-genie");
+      capturingPaneRef.current.delete("workspace");
+    }
+  }, [getDockTargetRect, peekDock, readerTarget, readerTitle, setWorkspaceOpen, theme]);
+
+  const restoreMinimizedReaderWithGenie = useCallback(() => {
+    const saved = minimizedReaderRef.current;
+    if (!saved) return false;
+    minimizedReaderRef.current = null;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (!reducedMotion) {
+      pendingRestoreGenieRef.current.add("workspace");
+      setVeiledPanes((prev) => ({ ...prev, workspace: true }));
+    }
+    setReaderTarget(saved);
+    return true;
+  }, []);
+
+  const togglePaneWithGenie = useCallback(
+    (id: ModulePaneId) => {
+      if (paneOpen[id]) {
+        void minimizePaneWithGenie(id);
+      } else {
+        if (id === "workspace" && restoreMinimizedReaderWithGenie()) {
+          return;
+        }
+        openPaneWithGenie(id);
+      }
+    },
+    [minimizePaneWithGenie, openPaneWithGenie, paneOpen, restoreMinimizedReaderWithGenie],
+  );
+
+  const isDesktopMode = !reading && visiblePanes.length === 0;
+
+  useEffect(() => {
+    return () => {
+      if (browserGenieTimerRef.current !== null) {
+        window.clearTimeout(browserGenieTimerRef.current);
+      }
+      if (browserHoldTimerRef.current !== null) {
+        window.clearTimeout(browserHoldTimerRef.current);
+      }
+      if (browserSettleTimerRef.current !== null) {
+        window.clearTimeout(browserSettleTimerRef.current);
+      }
+      if (dockLeaveTimerRef.current !== null) {
+        window.clearTimeout(dockLeaveTimerRef.current);
+      }
+      if (dockPeekTimerRef.current !== null) {
+        window.clearTimeout(dockPeekTimerRef.current);
+      }
+    };
+  }, []);
+
+  const snapshotPaneLeftsForFlip = useCallback(() => {
+    const map: Partial<Record<ModulePaneId, number>> = {};
+    for (const id of MODULE_PANE_IDS) {
+      const el = paneRefs.current[id];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 10) map[id] = rect.left;
+    }
+    flipBeforeLeftsRef.current = map;
+  }, []);
+
+  const movePaneSmooth = useCallback(
+    (id: ModulePaneId, delta: -1 | 1) => {
+      snapshotPaneLeftsForFlip();
+      movePane(id, delta);
+    },
+    [movePane, snapshotPaneLeftsForFlip],
+  );
+
+  const reorderPaneSmooth = useCallback(
+    (draggedId: ModulePaneId, targetId: ModulePaneId, placement: "before" | "after" = "before") => {
+      snapshotPaneLeftsForFlip();
+      reorderPane(draggedId, targetId, placement);
+    },
+    [reorderPane, snapshotPaneLeftsForFlip],
+  );
+
+  // Smoothly FLIP-slide displaced panes whenever paneOrder changes (during live drag OR ←/→ clicks).
+  useLayoutEffect(() => {
+    const before = flipBeforeLeftsRef.current;
+    if (!before) return;
+    flipBeforeLeftsRef.current = null;
+
+    const drag = activePaneDragRef.current;
+    const stageLeft = stageRef.current?.getBoundingClientRect().left ?? 0;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+    for (const id of MODULE_PANE_IDS) {
+      const el = paneRefs.current[id];
+      const oldLeft = before[id];
+      if (!el || oldLeft === undefined) continue;
+      if (el.offsetWidth < 10) continue;
+
+      if (drag && drag.activated && drag.id === id) {
+        // Keep the grabbed pane glued smoothly under the user's cursor after its flex slot swaps!
+        const newSlotLeft = el.offsetLeft + stageLeft;
+        const offsetFromNewSlot = drag.currentVisualLeft - newSlotLeft;
+        el.style.transform = `translate3d(${offsetFromNewSlot.toFixed(1)}px, 0px, 0) scale(0.985)`;
+        continue;
+      }
+
+      const newSlotLeft = el.offsetLeft + stageLeft;
+      const dx = oldLeft - newSlotLeft;
+      if (!reducedMotion && Math.abs(dx) > 2 && typeof el.animate === "function") {
+        el.animate(
+          [
+            { transform: `translate3d(${dx.toFixed(1)}px, 0px, 0)` },
+            { transform: "translate3d(0px, 0px, 0)" },
+          ],
+          { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        );
+      }
+    }
+  }, [paneOrder]);
+
+  const handlePaneDragStart = useCallback(
+    (id: ModulePaneId, e: React.PointerEvent<HTMLButtonElement>) => {
+      if (reading || visiblePanesRef.current.length < 2) return;
+      const paneEl = paneRefs.current[id];
+      const stageEl = stageRef.current;
+      if (!paneEl || !stageEl) return;
+
+      const paneRect = paneEl.getBoundingClientRect();
+      const stageRect = stageEl.getBoundingClientRect();
+      const captureTarget = e.currentTarget;
+
+      if (browserSettleTimerRef.current !== null) {
+        window.clearTimeout(browserSettleTimerRef.current);
+        browserSettleTimerRef.current = null;
+        setBrowserDragSettling(false);
+      }
+
+      activePaneDragRef.current = {
+        id,
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        prevClientX: e.clientX,
+        lastSwapAt: 0,
+        grabOffsetX: e.clientX - paneRect.left,
+        paneWidth: paneRect.width,
+        stageLeft: stageRect.left,
+        stageRight: stageRect.right,
+        activated: false,
+        currentVisualLeft: paneRect.left,
+      };
+
+      // Pre-capture the live WebContentsView immediately on pointerdown so dragging past or moving
+      // the BrowserPane shows a real page preview instead of an empty loader.
+      let dragEnded = false;
+      if (paneOpen.browser && !reading) {
+        const browserEl = paneRefs.current.browser;
+        const bRect = browserEl?.getBoundingClientRect();
+        if (bRect && bRect.width > 20 && bRect.height > 20) {
+          void window.diandian.app
+            .capturePane({
+              kind: "browser",
+              rect: { x: bRect.left, y: bRect.top, width: bRect.width, height: bRect.height },
+              toolbarHeight: 38,
+            })
+            .then((res) => {
+              if (!dragEnded && res.dataUrl) {
+                setBrowserDragPreview(res.dataUrl);
+              }
+            })
+            .catch(() => undefined);
+        }
+      }
+
+      const finishDrag = () => {
+        if (dragEnded) return;
+        dragEnded = true;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        window.removeEventListener("blur", onUp);
+        window.removeEventListener("keydown", onKeyDown);
+        document.body.classList.remove("is-dragging-pane");
+        try {
+          if (captureTarget.hasPointerCapture(e.pointerId)) {
+            captureTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore release errors if element unmounted
+        }
+
+        const drag = activePaneDragRef.current;
+        activePaneDragRef.current = null;
+        setDraggingPane(null);
+
+        if (drag && drag.activated) {
+          const el = paneRefs.current[drag.id];
+          let didAnimateSettle = false;
+          if (el) {
+            const slotLeft = el.offsetLeft + (stageRef.current?.getBoundingClientRect().left ?? 0);
+            const remainingDx = drag.currentVisualLeft - slotLeft;
+            el.style.transform = "";
+            const reducedMotion =
+              typeof window !== "undefined" &&
+              window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+            if (!reducedMotion && Math.abs(remainingDx) > 2 && typeof el.animate === "function") {
+              didAnimateSettle = true;
+              el.animate(
+                [
+                  { transform: `translate3d(${remainingDx.toFixed(1)}px, 0px, 0) scale(0.985)` },
+                  { transform: "translate3d(0px, 0px, 0) scale(1)" },
+                ],
+                { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+              );
+            }
+          }
+
+          // Keep WebContentsView suppressed & showing its crisp snapshot until the 220ms settle
+          // finishes, then force an exact post-transform bounds sync (prevents 1.5% scale clip!).
+          if (paneOpen.browser && !reading && didAnimateSettle) {
+            setBrowserDragSettling(true);
+            browserSettleTimerRef.current = window.setTimeout(() => {
+              browserSettleTimerRef.current = null;
+              setBrowserDragSettling(false);
+              setBrowserDragPreview(null);
+              setBrowserBoundsNonce((n) => n + 1);
+            }, 240);
+            return;
+          }
+          setBrowserDragPreview(null);
+          setBrowserBoundsNonce((n) => n + 1);
+          return;
+        }
+        setBrowserDragPreview(null);
+      };
+
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === "Escape") finishDrag();
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        const drag = activePaneDragRef.current;
+        if (!drag || ev.pointerId !== drag.pointerId) return;
+
+        const stepDx = ev.clientX - drag.prevClientX;
+        drag.prevClientX = ev.clientX;
+
+        if (!drag.activated) {
+          if (Math.abs(ev.clientX - drag.startClientX) < 5) return;
+          drag.activated = true;
+          document.body.classList.add("is-dragging-pane");
+          setDraggingPane(drag.id);
+        }
+
+        const el = paneRefs.current[drag.id];
+        if (!el) return;
+
+        // Clamp visual left smoothly within the stage so the dragged pane follows the cursor 1:1
+        const rawVisualLeft = ev.clientX - drag.grabOffsetX;
+        const minLeft = drag.stageLeft - 14;
+        const maxLeft = Math.max(minLeft, drag.stageRight - drag.paneWidth + 14);
+        const visualLeft = Math.max(minLeft, Math.min(maxLeft, rawVisualLeft));
+        drag.currentVisualLeft = visualLeft;
+
+        // Slot's true un-transformed X coordinate inside the stage
+        const liveStageLeft = stageRef.current?.getBoundingClientRect().left ?? drag.stageLeft;
+        const slotLeft = el.offsetLeft + liveStageLeft;
+        const tx = visualLeft - slotLeft;
+        el.style.transform = `translate3d(${tx.toFixed(1)}px, 0px, 0) scale(0.985)`;
+
+        // Live magnetic neighbor swap using direction + cooldown + neighbor slot center
+        const now = performance.now();
+        if (now - drag.lastSwapAt < 170) return;
+
+        const visible = visiblePanesRef.current;
+        const idx = visible.indexOf(drag.id);
+        if (idx === -1) return;
+
+        const visualCenter = visualLeft + drag.paneWidth / 2;
+
+        // Swap rightward when moving right and pointer or center crosses right neighbor's threshold
+        const rightNeighbor = visible[idx + 1];
+        if (rightNeighbor && stepDx > 0) {
+          const rightEl = paneRefs.current[rightNeighbor];
+          if (rightEl) {
+            const rLeft = rightEl.offsetLeft + liveStageLeft;
+            const rWidth = rightEl.offsetWidth;
+            const triggerX = rLeft + Math.min(rWidth * 0.45, 200);
+            if (ev.clientX > triggerX || visualCenter > rLeft + rWidth * 0.5) {
+              drag.lastSwapAt = now;
+              reorderPaneSmooth(drag.id, rightNeighbor, "after");
+              return;
+            }
+          }
+        }
+
+        // Swap leftward when moving left and pointer or center crosses left neighbor's threshold
+        const leftNeighbor = visible[idx - 1];
+        if (leftNeighbor && stepDx < 0) {
+          const leftEl = paneRefs.current[leftNeighbor];
+          if (leftEl) {
+            const lLeft = leftEl.offsetLeft + liveStageLeft;
+            const lWidth = leftEl.offsetWidth;
+            const lRight = lLeft + lWidth;
+            const triggerX = lRight - Math.min(lWidth * 0.45, 200);
+            if (ev.clientX < triggerX || visualCenter < lLeft + lWidth * 0.5) {
+              drag.lastSwapAt = now;
+              reorderPaneSmooth(drag.id, leftNeighbor, "before");
+            }
+          }
+        }
+      };
+
+      const onUp = (ev: Event) => {
+        if (ev instanceof PointerEvent && activePaneDragRef.current && ev.pointerId !== activePaneDragRef.current.pointerId) {
+          return;
+        }
+        finishDrag();
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+      window.addEventListener("blur", onUp);
+      window.addEventListener("keydown", onKeyDown);
+    },
+    [paneOpen.browser, reading, reorderPaneSmooth],
+  );
 
   const [petVisible, setPetVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -125,6 +795,7 @@ export const App: React.FC = () => {
   }
 
   function readLocalBook(file: DownloadedBookFile, cfi?: string) {
+    minimizedReaderRef.current = null;
     setReaderTabs(tabs => tabs.some(tab => tab.filePath === file.filePath) ? tabs : [...tabs, file]);
     setReaderTarget({ file, cfi });
   }
@@ -287,52 +958,142 @@ export const App: React.FC = () => {
     });
   }, [notify]);
 
-  // Native WebContentsView always sits above HTML overlays; suppress whenever ANY modal opens.
+  // Native WebContentsView always sits above HTML overlays; suppress whenever ANY modal, drag, or browser Genie restore runs.
   useEffect(() => {
     void window.diandian.browser.setSuppressed(
-      reading || settingsOpen || cookieModalOpen || childModalOpen || historyImportOpen || wereadAuthModal !== null,
+      reading
+      || settingsOpen
+      || cookieModalOpen
+      || childModalOpen
+      || historyImportOpen
+      || wereadAuthModal !== null
+      || draggingPane !== null
+      || browserDragSettling
+      || browserGenieRestoring,
     );
-  }, [reading, settingsOpen, cookieModalOpen, childModalOpen, historyImportOpen, wereadAuthModal]);
+  }, [
+    reading,
+    settingsOpen,
+    cookieModalOpen,
+    childModalOpen,
+    historyImportOpen,
+    wereadAuthModal,
+    draggingPane,
+    browserDragSettling,
+    browserGenieRestoring,
+  ]);
 
-  // Sync browser visibility when user toggles collapse/expand.
+  // Sync browser visibility when user toggles minimize/restore.
   useEffect(() => {
     void window.diandian.browser.setVisible(browserOpen);
   }, [browserOpen]);
 
-  // Keyboard shortcuts: Cmd/Ctrl + \ toggles right browser, Cmd/Ctrl + B toggles left rail,
-  // Cmd/Ctrl + Shift + B toggles left workspace (focus reading mode), Cmd/Ctrl + L toggles AI drawer
+  // Launch real-pixel Genie restore flight on the exact frame a veiled pane finishes laying out.
+  useLayoutEffect(() => {
+    if (pendingRestoreGenieRef.current.size === 0) return;
+    const ready: ModulePaneId[] = [];
+    for (const id of pendingRestoreGenieRef.current) {
+      const isVisibleNow = reading
+        ? (id === "ai" ? aiOpen : id === "workspace")
+        : paneOpen[id];
+      if (isVisibleNow) ready.push(id);
+    }
+    if (ready.length === 0) return;
+
+    const launched: PaneGenieFlight[] = [];
+    for (const id of ready) {
+      pendingRestoreGenieRef.current.delete(id);
+      const targetEl = reading && id === "workspace" ? readerPaneRef.current : paneRefs.current[id];
+      const rawTarget = targetEl?.getBoundingClientRect();
+      const dockRect = getDockTargetRect(id);
+      if (!rawTarget || rawTarget.width < 20 || rawTarget.height < 20 || !dockRect) {
+        setVeiledPanes((prev) => {
+          if (!prev[id]) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        continue;
+      }
+      const paneRect: RectSnapshot = {
+        left: rawTarget.left,
+        top: rawTarget.top,
+        width: rawTarget.width,
+        height: rawTarget.height,
+      };
+      const sourceCanvas =
+        paneSnapshotCacheRef.current[id]
+        ?? buildFallbackPaneCanvas(paneRect, PANE_LABELS[id], theme === "dark");
+      peekDock(900);
+      launched.push({
+        id: genieFlightSeqRef.current++,
+        paneId: id,
+        direction: "restore",
+        sourceCanvas,
+        paneRect,
+        dockRect,
+        isDark: theme === "dark",
+      });
+    }
+
+    if (launched.length > 0) {
+      setGenieFlights((prev) => {
+        const replaced = new Set(launched.map((f) => f.paneId));
+        return [...prev.filter((f) => !replaced.has(f.paneId)), ...launched];
+      });
+    }
+  }, [aiOpen, getDockTargetRect, paneOpen, paneOrder, panePixelWidths, peekDock, reading, theme]);
+
+  // Keyboard shortcuts: Cmd/Ctrl + \ toggles browser, Cmd/Ctrl + B toggles left rail,
+  // Cmd/Ctrl + Shift + B toggles workspace, Cmd/Ctrl + L toggles AI pane.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
         e.preventDefault();
         if (reading) {
           setReaderTarget(null);
-          setBrowserOpen(true);
+          openPaneWithGenie("browser");
           return;
         }
-        setBrowserOpen((v) => {
-          if (v) setWorkspaceOpen(true);
-          return !v;
-        });
+        togglePaneWithGenie("browser");
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         if (reading) {
-          setReaderTarget(null);
-          setWorkspaceOpen(true);
+          void minimizeReaderWithGenie();
           return;
         }
-        setWorkspaceOpen((v) => (browserOpen ? !v : true));
+        togglePaneWithGenie("workspace");
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setRailOpen((v) => !v);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") {
         e.preventDefault();
-        setAiOpen((v) => !v);
+        togglePaneWithGenie("ai");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [browserOpen, reading]);
+  }, [minimizeReaderWithGenie, openPaneWithGenie, reading, setRailOpen, togglePaneWithGenie]);
+
+  const handleDockTogglePane = useCallback(
+    (id: ModulePaneId) => {
+      if (reading) {
+        if (id === "ai") {
+          togglePaneWithGenie("ai");
+          return;
+        }
+        if (id === "workspace") {
+          void minimizeReaderWithGenie();
+          return;
+        }
+        setReaderTarget(null);
+        openPaneWithGenie("browser");
+        return;
+      }
+      togglePaneWithGenie(id);
+    },
+    [minimizeReaderWithGenie, openPaneWithGenie, reading, togglePaneWithGenie],
+  );
 
   const handleSaveReplyAsDraft = async (content: string): Promise<string | null> => {
     const activeTabNow = browserState?.tabs.find((t) => t.id === browserState.activeTabId) ?? null;
@@ -440,14 +1201,26 @@ export const App: React.FC = () => {
     [notebooks, activeNotebookId],
   );
 
-  const handleCreateNotebook = async (name: string): Promise<boolean> => {
+  const handleCreateNotebook = async (
+    input: string | { name: string; icon?: string; description?: string; openAfter?: boolean },
+  ): Promise<boolean> => {
+    const payload = typeof input === "string" ? { name: input } : input;
+    const cleanName = payload.name.trim();
+    if (!cleanName) return false;
+    const shouldOpen = payload.openAfter ?? true;
     try {
-      const created = await window.diandian.notebooks.create({ name, icon: "✦" });
+      const created = await window.diandian.notebooks.create({
+        name: cleanName,
+        icon: payload.icon?.trim() || "✦",
+        description: payload.description?.trim() || undefined,
+      });
       await refreshWorkspaceData();
-      setActiveNotebookId(created.id);
-      setActiveTab("notebook");
-      setWorkspaceOpen(true);
-      notify(`已新建主题空间「${created.name}」`, "success");
+      if (shouldOpen) {
+        setActiveNotebookId(created.id);
+        setActiveTab("notebook");
+        setWorkspaceOpen(true);
+      }
+      notify(`已新建主题档案袋「${created.name}」`, "success");
       return true;
     } catch (error) {
       notify(error instanceof Error ? error.message : "新建主题空间失败", "error");
@@ -481,8 +1254,10 @@ export const App: React.FC = () => {
     try {
       await window.diandian.notebooks.delete(notebookId);
       await refreshWorkspaceData();
-      setActiveTab("discover");
-      notify("主题空间已删除", "info");
+      if (activeTab === "notebook" && activeNotebookId === notebookId) {
+        setActiveTab("discover");
+      }
+      notify("主题档案袋已删除", "info");
     } catch (error) {
       notify(error instanceof Error ? error.message : "删除失败", "error");
     }
@@ -573,69 +1348,188 @@ export const App: React.FC = () => {
   ];
 
 
+  const aiBeforeReader = paneOrder.indexOf("ai") < paneOrder.indexOf("workspace");
+  const canMinimizeVisible = true;
+  const firstVisiblePane = visiblePanes[0] ?? null;
+
+  const getPaneStyle = (id: ModulePaneId): React.CSSProperties => {
+    if (reading) {
+      if (id !== "ai" || !aiOpen) return { display: "none" };
+      const readerAiWidth = Math.max(320, Math.min(540, panePixelWidths.ai || 380));
+      return {
+        display: "flex",
+        order: aiBeforeReader ? 0 : 2,
+        width: `${readerAiWidth}px`,
+        flex: "0 0 auto",
+      };
+    }
+    if (!paneOpen[id]) return { display: "none" };
+    const visIdx = visiblePanes.indexOf(id);
+    if (visIdx === -1) return { display: "none" };
+    if (visiblePanes.length === 1) {
+      return { display: "flex", order: 0, flex: "1 1 0", width: "auto" };
+    }
+    const isLast = visIdx === visiblePanes.length - 1;
+    return {
+      display: "flex",
+      order: visIdx * 2,
+      ...(isLast
+        ? { flex: "1 1 0", width: "auto", minWidth: 0 }
+        : { width: `${panePixelWidths[id]}px`, flex: "0 0 auto" }),
+    };
+  };
+
+  const browserLayoutKey = [
+    paneOrder.join(","),
+    visiblePanes.join(","),
+    panePixelWidths.workspace,
+    panePixelWidths.browser,
+    panePixelWidths.ai,
+    railOpen ? railWidth : 0,
+    browserBoundsNonce,
+  ].join("|");
+
   return (
     <div className="app-shell">
-      {/* 1. Far-Left Resizable Frosted Cloud-Blue Surf Sidebar */}
+      {/* 1. Far-Left Resizable Frosted Cloud-Blue Surf Sidebar (full-height, unchanged style) */}
       {railOpen && (
-        <SurfRail
-          width={railWidth}
-          drag={railDrag}
-          onResetWidth={() => setRailWidth(DEFAULT_RAIL_WIDTH)}
-          navItems={navItems}
-          activeTab={!reading && workspaceOpen ? activeTab : null}
-          onOpenTab={openWorkspaceTab}
-          notebooks={notebooks}
-          activeNotebookId={!reading && workspaceOpen && activeTab === "notebook" ? activeNotebookId : null}
-          onSelectNotebook={(id) => {
-            setActiveNotebookId(id);
-            setActiveTab("notebook");
-            setWorkspaceOpen(true);
-          }}
-          onCreateNotebook={handleCreateNotebook}
-          readerTabs={readerTabs}
-          currentReaderPath={readerTarget?.file.filePath ?? null}
-          onReadBook={(file) => readLocalBook(file)}
-          onCloseReaderTab={(file) => {
-            setReaderTabs(tabs => tabs.filter(tab => tab.filePath !== file.filePath));
-            if (readerTarget?.file.filePath === file.filePath) openWorkspaceTab("library");
-          }}
-          browserState={browserState}
-          currentBrowserTabId={!reading && browserOpen ? browserState?.activeTabId ?? null : null}
-          onSelectBrowserTab={(id) => {
-            setReaderTarget(null);
-            setBrowserOpen(true);
-            void window.diandian.browser.selectTab(id);
-          }}
-          onCloseBrowserTab={(id) => void window.diandian.browser.closeTab(id)}
-          onNewBrowserTab={() => void handleOpenBrowserUrl(undefined, true)}
-          onOpenQuickSite={(site) => void handleOpenQuickSite(site)}
-          petVisible={petVisible}
-          onTogglePet={() => void window.diandian.pet.toggle()}
-          onOpenModelSettings={() => setSettingsOpen(true)}
-        />
-      )}
-
-      {/* 2. Main Split Stage */}
-      <main className={`main-stage ${railOpen ? "" : "rail-collapsed"} ${aiOpen ? "ai-open" : ""}`}>
-        <div
-          className={`workspace-column ${browserOpen ? "" : "full-width"}`}
-          style={{
-            display: workspaceOpen && !reading ? "flex" : "none",
-            ...(browserOpen ? { width: `${effectiveLeftWidth}px`, flex: "0 0 auto" } : {}),
-          }}
-        >
-          <WorkspaceTopbar
-            railOpen={railOpen}
-            browserOpen={browserOpen}
-            aiOpen={aiOpen}
-            activeTab={activeTab}
-            breadcrumbDetail={breadcrumbDetail}
-            onToggleRail={() => setRailOpen((v) => !v)}
-            onSelectTab={setActiveTab}
-            onCollapseWorkspace={() => setWorkspaceOpen(false)}
-            onOpenBrowser={() => setBrowserOpen(true)}
-            onOpenAi={() => setAiOpen(true)}
+          <SurfRail
+            width={railWidth}
+            drag={railDrag}
+            onResetWidth={() => setRailWidth(DEFAULT_RAIL_WIDTH)}
+            navItems={navItems}
+            activeTab={!reading && workspaceOpen ? activeTab : null}
+            onOpenTab={openWorkspaceTab}
+            notebooks={notebooks}
+            activeNotebookId={!reading && workspaceOpen && activeTab === "notebook" ? activeNotebookId : null}
+            onSelectNotebook={(id) => {
+              setActiveNotebookId(id);
+              setActiveTab("notebook");
+              setWorkspaceOpen(true);
+            }}
+            onCreateNotebook={handleCreateNotebook}
+            readerTabs={readerTabs}
+            currentReaderPath={readerTarget?.file.filePath ?? null}
+            onReadBook={(file) => readLocalBook(file)}
+            onCloseReaderTab={(file) => {
+              setReaderTabs(tabs => tabs.filter(tab => tab.filePath !== file.filePath));
+              if (readerTarget?.file.filePath === file.filePath) openWorkspaceTab("library");
+            }}
+            browserState={browserState}
+            currentBrowserTabId={!reading && browserOpen ? browserState?.activeTabId ?? null : null}
+            onSelectBrowserTab={(id) => {
+              setReaderTarget(null);
+              setBrowserOpen(true);
+              void window.diandian.browser.selectTab(id);
+            }}
+            onCloseBrowserTab={(id) => void window.diandian.browser.closeTab(id)}
+            onNewBrowserTab={() => void handleOpenBrowserUrl(undefined, true)}
+            onOpenQuickSite={(site) => void handleOpenQuickSite(site)}
+            petVisible={petVisible}
+            onTogglePet={() => void window.diandian.pet.toggle()}
+            onOpenModelSettings={() => setSettingsOpen(true)}
           />
+        )}
+
+        {/* 2. Modular Tiling Main Stage (or 3D Study Desktop when all windows are minimized) */}
+        <main ref={stageRef} className={`main-stage ${railOpen ? "" : "rail-collapsed"}`}>
+          {isDesktopMode && (
+            <StudyDesktop
+              theme={theme}
+              railOpen={railOpen}
+              genieActive={genieFlights.length > 0}
+              books={books}
+              downloadFiles={downloadFiles ?? []}
+              drafts={drafts}
+              notebooks={notebooks}
+              activeBrowserTab={activeBrowserTab}
+              onToggleTheme={handleLampThemeChange}
+              onReadLocalBook={(file) => readLocalBook(file)}
+              onOpenNotesBook={(bookId) => {
+                setSelectedBookId(bookId);
+                setLibraryMode("shelf");
+                setActiveTab("notes");
+                openPaneWithGenie("workspace");
+              }}
+              onAskBook={(title, author) => {
+                setPendingPrompt({
+                  text: `我想聊聊《${title}》${author ? `（${author}）` : ""}，请结合我本地的阅读笔记或这本书的核心脉络，给我一个值得深入思考的切入点。`,
+                });
+                openPaneWithGenie("ai");
+              }}
+              onOpenNotebook={(notebookId) => {
+                setActiveNotebookId(notebookId);
+                setActiveTab("notebook");
+                openPaneWithGenie("workspace");
+              }}
+              onCreateNotebook={(payload) => handleCreateNotebook({ ...payload, openAfter: false })}
+              onAddNotebookItem={handleAddNotebookItem}
+              onRemoveNotebookItem={handleRemoveNotebookItem}
+              onDeleteNotebook={handleDeleteNotebook}
+              onOpenDraftById={(draftId) => {
+                setActiveDraftId(draftId);
+                setActiveTab("studio");
+                openPaneWithGenie("workspace");
+              }}
+              onOpenWebUrl={(url) => {
+                void handleOpenBrowserUrl(url, false);
+                openPaneWithGenie("browser");
+              }}
+              onAskNotebook={(nb) => {
+                handleSendToChat(
+                  `请基于主题空间「${nb.name}」的关联素材：\n${buildNotebookPromptSummary(nb)}\n\n帮我做一次跨书与跨素材的结构化整合，梳理核心共识、矛盾观点，并给出一个适合写成深度长文或小红书干货的切入角度。`,
+                  false,
+                );
+                openPaneWithGenie("ai");
+              }}
+              onOpenDiscover={() => {
+                setActiveTab("discover");
+                openPaneWithGenie("workspace");
+              }}
+              onOpenBrowser={() => openPaneWithGenie("browser")}
+              onOpenDrafts={() => {
+                setActiveTab("studio");
+                openPaneWithGenie("workspace");
+              }}
+              onOpenNotes={() => {
+                setActiveTab("notes");
+                openPaneWithGenie("workspace");
+              }}
+              onOpenAi={() => openPaneWithGenie("ai")}
+              onRefreshDownloads={refreshDownloads}
+              onBookMetadataChanged={handleBookMetadataChanged}
+              onSendToChat={(prompt, autoSend) => handleSendToChat(prompt, autoSend)}
+              onOpenSiteUrl={(url) => void handleOpenSiteUrl(url)}
+              onOpenRouterSettings={() => {
+                setRouterInitialSection("router");
+                setActiveTab("router");
+                openPaneWithGenie("workspace");
+              }}
+              onRequestWeReadAuth={requestWeReadAuth}
+              onNotify={notify}
+            />
+          )}
+
+          {/* Module A: Workspace Column (permanently mounted to preserve discover/drafts state) */}
+          <div
+            ref={(el) => { paneRefs.current.workspace = el; }}
+            className={`modular-pane is-workspace-pane ${draggingPane === "workspace" ? "is-dragging-live" : ""} ${veiledPanes.workspace ? "is-genie-veiled" : ""}`}
+            style={getPaneStyle("workspace")}
+          >
+            <div className="workspace-column">
+              <WorkspaceTopbar
+                padTrafficLights={!railOpen && firstVisiblePane === "workspace"}
+                activeTab={activeTab}
+                breadcrumbDetail={breadcrumbDetail}
+                canMoveLeft={canMovePane(paneOrder, "workspace", -1, paneOpen)}
+                canMoveRight={canMovePane(paneOrder, "workspace", 1, paneOpen)}
+                canMinimize={canMinimizeVisible}
+                onSelectTab={setActiveTab}
+                onMoveLeft={() => movePaneSmooth("workspace", -1)}
+                onMoveRight={() => movePaneSmooth("workspace", 1)}
+                onMinimize={() => void minimizePaneWithGenie("workspace")}
+                onDragStart={handlePaneDragStart}
+              />
 
           {/* Body Row: Full-Width Active Canvas */}
           <div className="surf-body-row">
@@ -748,6 +1642,7 @@ export const App: React.FC = () => {
                     books={books}
                     drafts={drafts}
                     activeBrowserTab={activeBrowserTab}
+                    theme={theme}
                     onAddItem={handleAddNotebookItem}
                     onRemoveItem={handleRemoveNotebookItem}
                     onDeleteNotebook={handleDeleteNotebook}
@@ -777,106 +1672,165 @@ export const App: React.FC = () => {
                   onBookMetadataChanged={handleBookMetadataChanged}
                   onModalToggle={setChildModalOpen}
                   onEnsureBrowserOpen={() => setBrowserOpen(true)}
+                  onPreviewStudyDesktop={() => {
+                    setReaderTarget(null);
+                    setWorkspaceOpen(false);
+                    setBrowserOpen(false);
+                    setAiOpen(false);
+                  }}
                   onRequestWeReadAuth={requestWeReadAuth}
                   onNotify={notify}
                 />
               )}
             </div>
           </div>
-        </div>
+            </div>
+          </div>
 
-        {/* 3. Right Native Split Browser (38px matching chrome) */}
-        {readerTarget && (
-          <LocalReader
-            key={readerTarget.file.filePath}
-            file={readerTarget.file}
-            railOpen={railOpen}
-            onToggleRail={() => setRailOpen(open => !open)}
-            modelSettings={modelSettings}
-            onOpenModelSettings={() => setSettingsOpen(true)}
-            initialLocator={readerTarget.cfi}
-            onTitle={updateReaderTitle}
-            onBack={() => openWorkspaceTab("library")}
-            onAsk={(quote, title) => handleSendToChat(`我在读《${title}》时选中了这段话：\n\n「${quote}」\n\n请帮我解读这段话。`, false)}
-            onNotesChanged={() => setLibraryRefreshSignal(n => n + 1)}
-          />
-        )}
-        {browserOpen && !reading && (
-          <>
-            {workspaceOpen && (
-              <div
-                {...splitDrag.handleProps(leftWidth)}
-                className={`split-handle ${splitDrag.dragging ? "dragging" : ""}`}
-                onDoubleClick={resetLeftWidth}
-                title="拖动调整左右宽度（拖至最左收起工作台，拖至最右收起阅读窗，双击重置）"
+          {/* Local EPUB Reader (replaces Workspace & Browser when active, still pairs with AI) */}
+          {readerTarget && (
+            <div
+              ref={readerPaneRef}
+              className={`modular-pane is-reader-pane ${!railOpen && !(aiOpen && aiBeforeReader) ? "is-first-pane" : "not-first-pane"} ${veiledPanes.workspace ? "is-genie-veiled" : ""}`}
+              style={{ order: aiOpen && aiBeforeReader ? 2 : 0, flex: "1 1 0" }}
+            >
+              <LocalReader
+                key={readerTarget.file.filePath}
+                file={readerTarget.file}
+                railOpen={railOpen}
+                onToggleRail={() => setRailOpen(open => !open)}
+                modelSettings={modelSettings}
+                onOpenModelSettings={() => setSettingsOpen(true)}
+                initialLocator={readerTarget.cfi}
+                onTitle={updateReaderTitle}
+                onBack={() => openWorkspaceTab("library")}
+                onMinimize={() => void minimizeReaderWithGenie()}
+                onAsk={(quote, title) => handleSendToChat(`我在读《${title}》时选中了这段话：\n\n「${quote}」\n\n请帮我解读这段话。`, false)}
+                onNotesChanged={() => setLibraryRefreshSignal(n => n + 1)}
+              />
+            </div>
+          )}
+
+          {/* Module B: Native Reading Browser Pane */}
+          <div
+            ref={(el) => { paneRefs.current.browser = el; }}
+            className={`modular-pane is-browser-pane ${draggingPane === "browser" ? "is-dragging-live" : ""} ${veiledPanes.browser ? "is-genie-veiled" : ""}`}
+            style={getPaneStyle("browser")}
+          >
+            {browserOpen && !reading && (
+              <BrowserPane
+                browserState={browserState}
+                layoutKey={browserLayoutKey}
+                dockVisible={dockVisible}
+                genieRestoring={browserGenieRestoring}
+                genieHoldBounds={browserGenieHoldBounds}
+                dragPreviewDataUrl={draggingPane !== null || browserDragSettling ? browserDragPreview : null}
+                padTrafficLights={!railOpen && firstVisiblePane === "browser"}
+                canMoveLeft={canMovePane(paneOrder, "browser", -1, paneOpen)}
+                canMoveRight={canMovePane(paneOrder, "browser", 1, paneOpen)}
+                canMinimize={canMinimizeVisible}
+                onMoveLeft={() => movePaneSmooth("browser", -1)}
+                onMoveRight={() => movePaneSmooth("browser", 1)}
+                onMinimize={() => void minimizePaneWithGenie("browser")}
+                onDragStart={handlePaneDragStart}
+                onOpenCookieImport={() => setCookieModalOpen(true)}
+                onOpenRouterSettings={() => {
+                  setRouterInitialSection("router");
+                  setActiveTab("router");
+                  setWorkspaceOpen(true);
+                }}
+                onNotify={notify}
               />
             )}
-            <BrowserPane
-              browserState={browserState}
-              layoutKey={
-                (workspaceOpen ? effectiveLeftWidth : 1) +
-                (railOpen ? railWidth * 100 : 0) +
-                (aiOpen ? aiWidth * 10000 : 0) +
-                (workspaceOpen ? 0 : 7777777)
+          </div>
+
+          {/* Module C: AI Co-Reading Pane (permanently mounted so streams survive minimize & reorder) */}
+          <aside
+            ref={(el) => { paneRefs.current.ai = el; }}
+            className={`modular-pane is-ai-pane ${draggingPane === "ai" ? "is-dragging-live" : ""} ${veiledPanes.ai ? "is-genie-veiled" : ""}`}
+            style={getPaneStyle("ai")}
+            aria-label="问点点 AI 共读模块"
+          >
+            <LeftWorkspace
+              books={books}
+              drafts={drafts}
+              browserState={reading ? null : browserState}
+              modelSettings={modelSettings}
+              safetyMode={safetyMode}
+              autoContext={autoContext}
+              pendingPrompt={pendingPrompt}
+              padTrafficLights={reading ? !railOpen && aiOpen && aiBeforeReader : !railOpen && firstVisiblePane === "ai"}
+              canMoveLeft={reading ? !aiBeforeReader : canMovePane(paneOrder, "ai", -1, paneOpen)}
+              canMoveRight={reading ? aiBeforeReader : canMovePane(paneOrder, "ai", 1, paneOpen)}
+              canMinimize={reading ? true : canMinimizeVisible}
+              onMoveLeft={() =>
+                reading ? reorderPaneSmooth("ai", "workspace", "before") : movePaneSmooth("ai", -1)
               }
-              railOpen={railOpen}
-              workspaceOpen={workspaceOpen}
-              aiOpen={aiOpen}
-              onToggleRail={() => setRailOpen((v) => !v)}
-              onToggleWorkspace={() => setWorkspaceOpen((v) => !v)}
-              onToggleAi={() => setAiOpen((v) => !v)}
-              onCollapse={() => {
-                setBrowserOpen(false);
-                setWorkspaceOpen(true);
-              }}
-              onOpenCookieImport={() => setCookieModalOpen(true)}
-              onOpenRouterSettings={() => {
-                setRouterInitialSection("router");
-                setActiveTab("router");
-                setWorkspaceOpen(true);
-              }}
+              onMoveRight={() =>
+                reading ? reorderPaneSmooth("ai", "workspace", "after") : movePaneSmooth("ai", 1)
+              }
+              onMinimize={() => void minimizePaneWithGenie("ai")}
+              onDragStart={handlePaneDragStart}
+              onRunningChange={setAiRunning}
+              onConsumePendingPrompt={() => setPendingPrompt(null)}
+              onClose={() => void minimizePaneWithGenie("ai")}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onSelectModel={(modelId) => handleSelectModel(modelId)}
+              onSelectSafety={(mode) => void handleSelectSafety(mode)}
+              onSaveAsDraft={(text) => handleSaveReplyAsDraft(text)}
+              onOpenDraft={handleOpenDraftFromChat}
               onNotify={notify}
             />
-          </>
-        )}
+          </aside>
+
+          {/* Dynamic Split Handles between adjacent visible modular panes (CSS order 1 & 3) */}
+          {!reading && visiblePanes.length >= 2 && (
+            <div
+              {...startPairDragProps(0, visiblePanes[0]!, visiblePanes[1]!)}
+              className={`split-handle ${handle0Dragging ? "dragging" : ""}`}
+              style={{ order: 1 }}
+              onDoubleClick={resetWeights}
+              title="拖动调整相邻窗口宽度（拖至边缘可收起到底栏，双击恢复默认比例）"
+            />
+          )}
+          {!reading && visiblePanes.length === 3 && (
+            <div
+              {...startPairDragProps(1, visiblePanes[1]!, visiblePanes[2]!)}
+              className={`split-handle ${handle1Dragging ? "dragging" : ""}`}
+              style={{ order: 3 }}
+              onDoubleClick={resetWeights}
+              title="拖动调整相邻窗口宽度（拖至边缘可收起到底栏，双击恢复默认比例）"
+            />
+          )}
+          {reading && aiOpen && <div className="split-handle is-static" style={{ order: 1 }} aria-hidden="true" />}
       </main>
 
-      {/* 4. Far-Right Floating Deta Surf AI Co-Reading Card (⌘L) */}
-      {aiOpen && (
-        <div
-          {...aiDrag.handleProps(aiWidth)}
-          className={`ai-split-handle ${aiDrag.dragging ? "dragging" : ""}`}
-          onDoubleClick={() => setAiWidth(DEFAULT_AI_WIDTH)}
-          title="拖动调整问点点宽度（拖至最右自动收起，双击重置）"
-        />
-      )}
-      <aside
-        className={`ai-drawer-pane ${aiOpen ? "open" : ""}`}
-        style={{
-          display: aiOpen ? "flex" : "none",
-          width: `${aiWidth}px`,
-          flex: "0 0 auto",
-        }}
-        aria-label="问点点 AI 共读侧栏"
-      >
-        <LeftWorkspace
-          books={books}
-          drafts={drafts}
-          browserState={reading ? null : browserState}
-          modelSettings={modelSettings}
-          safetyMode={safetyMode}
-          autoContext={autoContext}
-          pendingPrompt={pendingPrompt}
-          onConsumePendingPrompt={() => setPendingPrompt(null)}
-          onClose={() => setAiOpen(false)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onSelectModel={(modelId) => handleSelectModel(modelId)}
-          onSelectSafety={(mode) => void handleSelectSafety(mode)}
-          onSaveAsDraft={(text) => handleSaveReplyAsDraft(text)}
-          onOpenDraft={handleOpenDraftFromChat}
-          onNotify={notify}
-        />
-      </aside>
+      {/* Auto-Hide Floating macOS Icon Dock (hidden by default everywhere, rises on bottom hover) */}
+      <WorkspaceDock
+        visible={dockVisible}
+        railOpen={railOpen}
+        paneOrder={paneOrder}
+        paneOpen={paneOpen}
+        activeTab={activeTab}
+        readingLocalBook={reading}
+        browserTitle={
+          activeBrowserTab && !isStartPageTabUrl(activeBrowserTab.url) ? activeBrowserTab.title : undefined
+        }
+        browserUrl={activeBrowserTab?.url}
+        browserFavicon={activeBrowserTab?.faviconUrl}
+        aiRunning={aiRunning}
+        registerDockItemRef={registerDockItemRef}
+        onHotzoneEnter={handleDockHotzoneEnter}
+        onDockMouseEnter={handleDockHotzoneEnter}
+        onDockMouseLeave={handleDockMouseLeave}
+        onDockDragStateChange={setDockIconDragging}
+        onToggleRail={() => setRailOpen((v) => !v)}
+        onTogglePane={handleDockTogglePane}
+        onReorderPane={reorderPaneSmooth}
+      />
+
+      {draggingPane !== null && <div className="pane-drag-shield" aria-hidden="true" />}
+      <PaneGenieLayer flights={genieFlights} onComplete={handleGenieComplete} />
 
       <SettingsModal
         open={settingsOpen}

@@ -102,6 +102,23 @@ export const IconPlus: React.FC<IconProps> = ({ size = 16, className }) => (
   </svg>
 );
 
+export const IconMinimize: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M5 14h14" />
+  </svg>
+);
+
+export const IconGripVertical: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...baseProps(size, className)}>
+    <circle cx="9" cy="6" r="1.15" fill="currentColor" stroke="none" />
+    <circle cx="9" cy="12" r="1.15" fill="currentColor" stroke="none" />
+    <circle cx="9" cy="18" r="1.15" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="6" r="1.15" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="12" r="1.15" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="18" r="1.15" fill="currentColor" stroke="none" />
+  </svg>
+);
+
 export const IconClose: React.FC<IconProps> = ({ size = 16, className }) => (
   <svg {...baseProps(size, className)}>
     <path d="M18 6 6 18" />

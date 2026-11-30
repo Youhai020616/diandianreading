@@ -1,5 +1,6 @@
 import { app, nativeTheme } from "electron";
 import { state, ipc, sendToAll } from "../appState";
+import { getLocalWeather } from "../services/weatherService";
 
 export function registerAppIpc(): void {
   ipc.handle("app:take-menu-action", () => {
@@ -27,4 +28,63 @@ export function registerAppIpc(): void {
     state.browserService?.syncThemeBackground(clean === "dark");
     return { theme: clean };
   });
+
+  ipc.handle(
+    "app:capture-pane",
+    async (
+      win,
+      input: {
+        kind: "window" | "browser" | "browser-bottom";
+        rect: { x: number; y: number; width: number; height: number };
+        toolbarHeight?: number;
+      },
+    ): Promise<{ dataUrl: string | null; toolbarDataUrl?: string | null }> => {
+      if (win.isDestroyed() || !input?.rect) return { dataUrl: null };
+      if (input.kind === "browser-bottom") {
+        const stripH = Math.max(20, Math.min(260, Math.round(input.rect.height)));
+        const dataUrl =
+          (await state.browserService?.captureActiveBottomStrip(stripH)) ?? null;
+        return { dataUrl };
+      }
+      const maxWidth = 760;
+      const x = Math.max(0, Math.round(input.rect.x));
+      const y = Math.max(0, Math.round(input.rect.y));
+      const width = Math.max(1, Math.round(input.rect.width));
+      const height = Math.max(1, Math.round(input.rect.height));
+
+      const captureWindowRegion = async (region: { x: number; y: number; width: number; height: number }) => {
+        try {
+          const shot = await win.webContents.capturePage(region);
+          const size = shot.getSize();
+          if (size.width <= 0 || size.height <= 0) return null;
+          const resized = size.width > maxWidth ? shot.resize({ width: maxWidth, quality: "good" }) : shot;
+          return `data:image/jpeg;base64,${resized.toJPEG(84).toString("base64")}`;
+        } catch {
+          return null;
+        }
+      };
+
+      if (input.kind === "browser") {
+        const toolbarH = Math.max(24, Math.min(height, Math.round(input.toolbarHeight ?? 38)));
+        const [toolbarDataUrl, pageDataUrl] = await Promise.all([
+          captureWindowRegion({ x, y, width, height: toolbarH }),
+          state.browserService?.captureActivePagePreview(maxWidth) ?? Promise.resolve(null),
+        ]);
+        return { dataUrl: pageDataUrl, toolbarDataUrl };
+      }
+
+      const dataUrl = await captureWindowRegion({ x, y, width, height });
+      return { dataUrl };
+    },
+  );
+
+  ipc.handle(
+    "app:get-local-weather",
+    async (_win, input?: { city?: string; forceRefresh?: boolean }) => {
+      return getLocalWeather({
+        city: typeof input?.city === "string" ? input.city.slice(0, 48) : undefined,
+        forceRefresh: Boolean(input?.forceRefresh),
+      });
+    },
+  );
 }

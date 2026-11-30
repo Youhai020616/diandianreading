@@ -46,7 +46,7 @@ export function useAppTheme() {
   }, [lampPulse]);
 
   // Cinematic slow, feathered radial light-wave transition originating from the exact pendant bulb
-  const handleLampThemeChange = useCallback((lit: boolean) => {
+  const handleLampThemeChange = useCallback((lit: boolean, originEl?: HTMLElement | null) => {
     const nextTheme: AppTheme = lit ? "light" : "dark";
 
     const reducedMotion =
@@ -74,9 +74,13 @@ export function useAppTheme() {
       // Ignore already finished transitions
     }
 
-    const rect = lampDockRef.current?.getBoundingClientRect();
-    const bx = rect ? rect.left + rect.width * 0.5 : window.innerWidth - 40;
-    const by = rect ? rect.top + rect.height * 0.52 : 112;
+    const candidateRects = [
+      originEl?.getBoundingClientRect(),
+      lampDockRef.current?.getBoundingClientRect(),
+    ];
+    const visibleRect = candidateRects.find((r) => r && r.width > 4 && r.height > 4);
+    const bx = visibleRect ? visibleRect.left + visibleRect.width * 0.5 : window.innerWidth - 40;
+    const by = visibleRect ? visibleRect.top + visibleRect.height * 0.52 : 112;
     // Add 240px headroom so the 220px soft-feathered edge clears the farthest corner completely
     const maxR =
       Math.hypot(

@@ -4,8 +4,9 @@ import { defineConfig, type PluginOption } from "vite";
 
 const CSP_META =
   "default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; "
-  + "script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; "
-  + "font-src 'self' data:; connect-src 'self'; frame-src 'self'";
+  + "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+  + "img-src 'self' data: blob: https:; media-src 'self' data: blob:; font-src 'self' data:; "
+  + "connect-src 'self' data: blob:; frame-src 'self'";
 
 function injectCspMeta(): PluginOption {
   return {

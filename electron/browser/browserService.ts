@@ -116,6 +116,7 @@ export class BrowserService {
   private suppressed = false;
   private userZoomScale = 1;
   private bounds: BrowserBounds = { x: 0, y: 0, width: 0, height: 0 };
+  private zoomDebounceTimer: NodeJS.Timeout | null = null;
   private tabSeq = 0;
   private accountsLoaded = false;
 
@@ -185,13 +186,23 @@ export class BrowserService {
     }
     const win = this.getWindow();
     const zoom = win && !win.isDestroyed() ? win.webContents.getZoomFactor() : 1;
-    this.bounds = {
+    const nextBounds: BrowserBounds = {
       x: Math.round(rect.x * zoom),
       y: Math.round(rect.y * zoom),
       width: Math.max(1, Math.round(rect.width * zoom)),
       height: Math.max(1, Math.round(rect.height * zoom)),
     };
-    this.applyViewGeometry();
+    if (
+      nextBounds.x === this.bounds.x &&
+      nextBounds.y === this.bounds.y &&
+      nextBounds.width === this.bounds.width &&
+      nextBounds.height === this.bounds.height
+    ) {
+      return true;
+    }
+    const widthChanged = nextBounds.width !== this.bounds.width;
+    this.bounds = nextBounds;
+    this.applyViewGeometry(widthChanged);
     return true;
   }
 
@@ -210,6 +221,7 @@ export class BrowserService {
     if (this.suppressed === suppressed) return;
     this.suppressed = suppressed;
     this.applyViewVisibility();
+    this.pushState();
   }
 
   async openUrl(rawUrl?: string, options: { newTab?: boolean } = {}): Promise<BrowserStateSnapshot> {
@@ -413,6 +425,58 @@ export class BrowserService {
     return tab.view.webContents.getURL() || tab.url || "";
   }
 
+  /** Capture a lightweight JPEG snapshot of the active WebContentsView for macOS Genie minimize/restore. */
+  async captureActivePagePreview(maxWidth = 760): Promise<string | null> {
+    const tab = this.getActiveTab();
+    if (!tab || tab.view.webContents.isDestroyed()) return null;
+    try {
+      const shot = await tab.view.webContents.capturePage();
+      const size = shot.getSize();
+      if (size.width <= 0 || size.height <= 0) return null;
+      const resized = size.width > maxWidth ? shot.resize({ width: maxWidth, quality: "good" }) : shot;
+      return `data:image/jpeg;base64,${resized.toJPEG(84).toString("base64")}`;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Capture a 1:1 native-Retina bottom strip of the active WebContentsView right before yielding
+   * the bottom Dock zone, so the webpage continues seamlessly behind the floating glass Dock
+   * instead of showing a blank white cutoff bar.
+   */
+  async captureActiveBottomStrip(stripHeight = 104): Promise<string | null> {
+    const tab = this.getActiveTab();
+    if (
+      !tab ||
+      !this.visible ||
+      this.suppressed ||
+      this.attachedView !== tab.view ||
+      tab.view.webContents.isDestroyed()
+    ) {
+      return null;
+    }
+    try {
+      const bounds = tab.view.getBounds();
+      if (bounds.width < 20 || bounds.height < 24) return null;
+      const win = this.getWindow();
+      const zoom = win && !win.isDestroyed() ? win.webContents.getZoomFactor() : 1;
+      const h = Math.max(16, Math.min(bounds.height, Math.round(stripHeight * zoom)));
+      const y = Math.max(0, bounds.height - h);
+      const shot = await tab.view.webContents.capturePage({
+        x: 0,
+        y,
+        width: bounds.width,
+        height: h,
+      });
+      const size = shot.getSize();
+      if (size.width <= 0 || size.height <= 0) return null;
+      return `data:image/png;base64,${shot.toPNG().toString("base64")}`;
+    } catch {
+      return null;
+    }
+  }
+
   setPageSettledListener(listener?: (url: string) => void): void {
     this.onPageSettledListener = listener;
   }
@@ -569,6 +633,10 @@ export class BrowserService {
   }
 
   dispose(): void {
+    if (this.zoomDebounceTimer) {
+      clearTimeout(this.zoomDebounceTimer);
+      this.zoomDebounceTimer = null;
+    }
     this.detachCurrentView();
     for (const tab of this.tabs.values()) {
       if (!tab.view.webContents.isDestroyed()) {
@@ -764,10 +832,19 @@ export class BrowserService {
     this.attachedView = null;
   }
 
-  private applyViewGeometry(): void {
+  private applyViewGeometry(deferZoom = false): void {
     const active = this.getActiveTab();
     if (!active || this.bounds.width <= 0 || this.bounds.height <= 0) return;
     active.view.setBounds(this.bounds);
+    if (deferZoom) {
+      if (this.zoomDebounceTimer) clearTimeout(this.zoomDebounceTimer);
+      this.zoomDebounceTimer = setTimeout(() => {
+        this.zoomDebounceTimer = null;
+        const current = this.getActiveTab();
+        if (current) this.updateZoom(current);
+      }, 110);
+      return;
+    }
     this.updateZoom(active);
   }
 
@@ -817,6 +894,7 @@ export class BrowserService {
         ? Math.max(0.68, Math.min(1, this.bounds.width / DESKTOP_LAYOUT_WIDTH))
         : 1;
     const factor = Math.max(0.5, Math.min(2, baseFactor * this.userZoomScale));
+    if (Math.abs(tab.view.webContents.getZoomFactor() - factor) < 0.004) return;
     tab.view.webContents.setZoomFactor(factor);
   }
 
