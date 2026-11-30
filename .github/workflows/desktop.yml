@@ -1,6 +1,23 @@
 name: Build desktop installers
 
-on: workflow_dispatch
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create or update the GitHub Release for this build"
+        type: boolean
+        default: false
+      upload_r2:
+        description: "Upload built installers to the Cloudflare R2 mirror"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Optional tag override (defaults to pushed tag or v<package.json version>)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -75,3 +92,199 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+
+  publish:
+    needs: installer
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true || inputs.upload_r2 == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve release metadata
+        id: meta
+        env:
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${RELEASE_TAG_INPUT}" ]]; then
+            TAG="${RELEASE_TAG_INPUT}"
+          else
+            TAG="v${VERSION}"
+          fi
+
+          if [[ "${TAG}" != "v${VERSION}" ]]; then
+            echo "::error::Release tag '${TAG}' does not match package.json version 'v${VERSION}'."
+            exit 1
+          fi
+
+          PRERELEASE="false"
+          if [[ "${TAG}" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "prerelease=${PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installer-*
+          path: ${{ runner.temp }}/downloaded-artifacts
+          merge-multiple: true
+      - name: Verify expected installers and compute SHA-256
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          STAGE_DIR="$RUNNER_TEMP/release-files"
+          mkdir -p "$STAGE_DIR"
+          : > "$RUNNER_TEMP/checksums.tsv"
+
+          EXPECTED=(
+            "diandianreading-${VERSION}-mac-arm64.dmg"
+            "diandianreading-${VERSION}-mac-x64.dmg"
+            "diandianreading-${VERSION}-win-x64.exe"
+            "diandianreading-${VERSION}-linux-x86_64.AppImage"
+          )
+
+          for file in "${EXPECTED[@]}"; do
+            found="$(find "$RUNNER_TEMP/downloaded-artifacts" -type f -name "$file" -print -quit)"
+            if [[ -z "$found" ]]; then
+              echo "::error::Missing expected installer artifact: ${file}"
+              exit 1
+            fi
+            mv "$found" "$STAGE_DIR/$file"
+            size="$(stat -c%s "$STAGE_DIR/$file")"
+            sha="$(sha256sum "$STAGE_DIR/$file" | awk '{print $1}')"
+            printf '%s\t%s\t%s\n' "$file" "$size" "$sha" >> "$RUNNER_TEMP/checksums.tsv"
+            echo "Verified ${file} (${size} bytes, sha256=${sha})"
+          done
+      - name: Publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          STAGE_DIR="$RUNNER_TEMP/release-files"
+          FILES=(
+            "$STAGE_DIR/diandianreading-${VERSION}-mac-arm64.dmg"
+            "$STAGE_DIR/diandianreading-${VERSION}-mac-x64.dmg"
+            "$STAGE_DIR/diandianreading-${VERSION}-win-x64.exe"
+            "$STAGE_DIR/diandianreading-${VERSION}-linux-x86_64.AppImage"
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; uploading installers with --clobber..."
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+            {
+              echo "### SHA-256 Checksums"
+              echo ""
+              echo "| File | Size (bytes) | SHA-256 |"
+              echo "| :--- | ---: | :--- |"
+              while IFS=$'\t' read -r file size sha; do
+                printf '| `%s` | %s | `%s` |\n' "$file" "$size" "$sha"
+              done < "$RUNNER_TEMP/checksums.tsv"
+            } > "$NOTES_FILE"
+
+            CREATE_ARGS=(
+              "$TAG"
+              "${FILES[@]}"
+              --title "$TAG"
+              --generate-notes
+              --notes "$(cat "$NOTES_FILE")"
+            )
+            if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
+              CREATE_ARGS+=(--target "${GITHUB_SHA}")
+            fi
+            if [[ "${PRERELEASE}" == "true" ]]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            gh release create "${CREATE_ARGS[@]}"
+          fi
+      - name: Upload installers to Cloudflare R2
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.upload_r2 == true }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          EXPLICIT_R2: ${{ inputs.upload_r2 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${AWS_ACCESS_KEY_ID}" || -z "${AWS_SECRET_ACCESS_KEY}" || -z "${R2_ENDPOINT}" || -z "${R2_BUCKET}" ]]; then
+            if [[ "${EXPLICIT_R2}" == "true" ]]; then
+              echo "::error::Missing R2 configuration. Ensure secrets R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ENDPOINT and variable R2_BUCKET are set."
+              exit 1
+            fi
+            echo "::warning::Skipping Cloudflare R2 upload because R2 secrets/variables are not configured."
+            exit 0
+          fi
+
+          STAGE_DIR="$RUNNER_TEMP/release-files"
+          while IFS=$'\t' read -r file size sha; do
+            case "$file" in
+              *.dmg) content_type="application/x-apple-diskimage" ;;
+              *.exe) content_type="application/x-msdownload" ;;
+              *) content_type="application/octet-stream" ;;
+            esac
+
+            echo "Uploading ${file} -> s3://${R2_BUCKET}/${TAG}/${file}"
+            aws s3 cp "$STAGE_DIR/$file" "s3://${R2_BUCKET}/${TAG}/${file}" \
+              --endpoint-url "$R2_ENDPOINT" \
+              --content-type "$content_type" \
+              --cache-control "public, max-age=31536000, immutable" \
+              --no-progress
+          done < "$RUNNER_TEMP/checksums.tsv"
+
+          echo "Uploaded objects in R2:"
+          aws s3 ls "s3://${R2_BUCKET}/${TAG}/" --endpoint-url "$R2_ENDPOINT"
+
+          if [[ -n "${R2_PUBLIC_BASE_URL}" ]]; then
+            base="${R2_PUBLIC_BASE_URL%/}"
+            while IFS=$'\t' read -r file size sha; do
+              url="${base}/${TAG}/${file}"
+              remote_size="$(curl -fsI --retry 3 --retry-delay 2 "$url" | awk 'BEGIN{IGNORECASE=1} /^content-length:/ {gsub(/\r/, "", $2); print $2}' | tail -n 1)"
+              if [[ "$remote_size" != "$size" ]]; then
+                echo "::error::R2 public URL verification failed for ${url} (expected ${size} bytes, got '${remote_size}')"
+                exit 1
+              fi
+              echo "Verified public R2 URL: ${url} (${remote_size} bytes)"
+            done < "$RUNNER_TEMP/checksums.tsv"
+          fi
+      - name: Write release summary
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Desktop Release ${TAG}"
+            echo ""
+            echo "| File | Size (bytes) | SHA-256 | R2 Mirror |"
+            echo "| :--- | ---: | :--- | :--- |"
+            base="${R2_PUBLIC_BASE_URL%/}"
+            while IFS=$'\t' read -r file size sha; do
+              if [[ -n "$base" ]]; then
+                link="${base}/${TAG}/${file}"
+              else
+                link="—"
+              fi
+              printf '| `%s` | %s | `%s` | %s |\n' "$file" "$size" "$sha" "$link"
+            done < "$RUNNER_TEMP/checksums.tsv"
+          } >> "$GITHUB_STEP_SUMMARY"
