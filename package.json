@@ -124,7 +124,32 @@
       ]
     },
     "dmg": {
-      "writeUpdateInfo": false
+      "writeUpdateInfo": false,
+      "backgroundColor": "#ffffff",
+      "iconSize": 88,
+      "window": {
+        "width": 540,
+        "height": 400
+      },
+      "contents": [
+        {
+          "x": 150,
+          "y": 140
+        },
+        {
+          "x": 390,
+          "y": 140,
+          "type": "link",
+          "path": "/Applications"
+        },
+        {
+          "x": 270,
+          "y": 292,
+          "type": "file",
+          "path": "build/dmg-readme.txt",
+          "name": "打不开怎么办.txt"
+        }
+      ]
     },
     "win": {
       "icon": "build/icons/icon.ico",
