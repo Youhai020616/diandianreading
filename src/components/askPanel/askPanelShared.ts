@@ -201,3 +201,21 @@ export function formatSessionTime(iso: string): string {
   }
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
+
+export type AgentTurnOwner = "main" | "monitor";
+
+let activeAgentTurnOwner: AgentTurnOwner = "main";
+
+export function setActiveAgentTurnOwner(owner: AgentTurnOwner): void {
+  activeAgentTurnOwner = owner;
+}
+
+export function getActiveAgentTurnOwner(): AgentTurnOwner {
+  return activeAgentTurnOwner;
+}
+
+export const CHAT_SESSIONS_SYNC_EVENT = "diandian:chat-sessions-sync";
+
+export interface ChatSessionsSyncDetail {
+  openSessionId?: string | null;
+}

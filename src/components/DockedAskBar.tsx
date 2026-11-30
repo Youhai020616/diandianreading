@@ -85,6 +85,8 @@ interface DockedAskBarProps {
   onStop?: () => void;
   onCapturePage?: () => void;
   onSubmit: (composedPrompt: string, rawText: string, attachments: ContextAttachment[]) => void;
+  /** Optional header strip rendered cleanly inside the top of the unified composer card. */
+  headerSlot?: React.ReactNode;
   /** Changing this value moves focus into the input with the caret at the end. */
   focusSignal?: number;
 }
@@ -112,6 +114,7 @@ export const DockedAskBar: React.FC<DockedAskBarProps> = ({
   onStop,
   onCapturePage,
   onSubmit,
+  headerSlot,
   focusSignal = 0,
 }) => {
   const [internalText, setInternalText] = useState("");
@@ -619,7 +622,8 @@ export const DockedAskBar: React.FC<DockedAskBarProps> = ({
           </div>
         )}
 
-        <div className="surf-ask-box">
+        <div className={`surf-ask-box ${surfDrawer ? "is-unified" : ""}`}>
+          {surfDrawer && headerSlot}
           {!surfDrawer && (activeAutoContext || attachments.length > 0) && (
             <div className="surf-context-chips">
               {activeAutoContext && (
@@ -685,12 +689,85 @@ export const DockedAskBar: React.FC<DockedAskBarProps> = ({
               }
             }}
           />
+
+          {surfDrawer && (
+            <div className="surf-ask-bar-footer">
+              <div className="surf-ask-meta-left">
+                {onCapturePage && activeTab && (
+                  <button
+                    type="button"
+                    className="surf-micro-btn"
+                    onClick={onCapturePage}
+                    title={`抓取右侧「${activeTab.title || "当前页"}」选区或正文`}
+                  >
+                    <IconEye size={13} />
+                    <span>{compact ? "读当前页" : "读右侧页"}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className={`surf-micro-btn ${safetyMenuOpen ? "active" : ""}`}
+                  onClick={() => {
+                    setMentionOpen(false);
+                    setModelMenuOpen(false);
+                    setSafetyMenuOpen((v) => !v);
+                  }}
+                  title="切换 AI 工具执行安全模式（只读规划 / 安全确认 / 全自动）"
+                >
+                  <span className={`safety-dot ${safetyMode}`} />
+                  <span>{safetyLabel}</span>
+                </button>
+              </div>
+
+              <div className="surf-ask-meta-right">
+                <button
+                  ref={modelTriggerRef}
+                  type="button"
+                  className={`surf-micro-btn surf-model-trigger ${modelMenuOpen ? "active" : ""}`}
+                  onClick={handleToggleModelMenu}
+                  aria-haspopup="listbox"
+                  aria-expanded={modelMenuOpen}
+                  title={modelReady ? "切换当前 API 可用模型" : "配置模型与 API 密钥"}
+                >
+                  <ModelBrandIcon
+                    baseUrl={modelSettings?.baseUrl}
+                    model={modelSettings?.model}
+                    size={14}
+                  />
+                  <span className="surf-model-trigger-label">{modelLabel}</span>
+                  <IconChevronDown
+                    size={11}
+                    className={`surf-model-chevron ${modelMenuOpen ? "open" : ""}`}
+                  />
+                </button>
+
+                {running && onStop ? (
+                  <button type="button" className="surf-drawer-stop-btn" onClick={onStop}>
+                    <IconStop size={11} />
+                    <span>停止</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="surf-drawer-send-icon"
+                    onClick={handleSend}
+                    disabled={!text.trim()}
+                    title="发送（Enter）"
+                    aria-label="发送"
+                  >
+                    <IconArrowUp size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Exact Deta Surf quiet micro-toolbar directly underneath the ask input */}
-        <div className="surf-ask-bar-footer">
-          <div className="surf-ask-meta-left">
-            {!surfDrawer && (
+        {/* Non-drawer fallback footer */}
+        {!surfDrawer && (
+          <div className="surf-ask-bar-footer">
+            <div className="surf-ask-meta-left">
               <button
                 type="button"
                 className={`surf-micro-btn ${mentionOpen ? "active" : ""}`}
@@ -705,87 +782,76 @@ export const DockedAskBar: React.FC<DockedAskBarProps> = ({
                 <IconPlus size={12} />
                 <span>{compact ? "上下文" : "引用上下文"}</span>
               </button>
-            )}
 
-            {onCapturePage && activeTab && (
+              {onCapturePage && activeTab && (
+                <button
+                  type="button"
+                  className="surf-micro-btn"
+                  onClick={onCapturePage}
+                  title={`抓取右侧「${activeTab.title || "当前页"}」选区或正文`}
+                >
+                  <IconEye size={12} />
+                  <span>{compact ? "读当前页" : "读右侧页"}</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                className="surf-micro-btn"
-                onClick={onCapturePage}
-                title={`抓取右侧「${activeTab.title || "当前页"}」选区或正文`}
+                className={`surf-micro-btn ${safetyMenuOpen ? "active" : ""}`}
+                onClick={() => {
+                  setMentionOpen(false);
+                  setModelMenuOpen(false);
+                  setSafetyMenuOpen((v) => !v);
+                }}
+                title="切换 AI 工具执行安全模式（只读规划 / 安全确认 / 全自动）"
               >
-                <IconEye size={12} />
-                <span>{compact ? "读当前页" : "读右侧页"}</span>
+                <span className={`safety-dot ${safetyMode}`} />
+                {!compact && <IconZap size={11} />}
+                <span>{safetyLabel}</span>
               </button>
-            )}
+            </div>
 
-            <button
-              type="button"
-              className={`surf-micro-btn ${safetyMenuOpen ? "active" : ""}`}
-              onClick={() => {
-                setMentionOpen(false);
-                setModelMenuOpen(false);
-                setSafetyMenuOpen((v) => !v);
-              }}
-              title="切换 AI 工具执行安全模式（只读规划 / 安全确认 / 全自动）"
-            >
-              <span className={`safety-dot ${safetyMode}`} />
-              {!compact && <IconZap size={11} />}
-              <span>{safetyLabel}</span>
-            </button>
+            <div className="surf-ask-meta-right">
+              <button
+                ref={modelTriggerRef}
+                type="button"
+                className={`surf-micro-btn surf-model-trigger ${modelMenuOpen ? "active" : ""}`}
+                onClick={handleToggleModelMenu}
+                aria-haspopup="listbox"
+                aria-expanded={modelMenuOpen}
+                title={modelReady ? "切换当前 API 可用模型" : "配置模型与 API 密钥"}
+              >
+                <ModelBrandIcon
+                  baseUrl={modelSettings?.baseUrl}
+                  model={modelSettings?.model}
+                  size={14}
+                />
+                <span className="surf-model-trigger-label">{modelLabel}</span>
+                <IconChevronDown
+                  size={11}
+                  className={`surf-model-chevron ${modelMenuOpen ? "open" : ""}`}
+                />
+              </button>
+
+              {running && onStop ? (
+                <button type="button" className="btn sm danger" onClick={onStop}>
+                  <IconStop size={11} />
+                  <span>停止</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="surf-ask-submit"
+                  onClick={handleSend}
+                  disabled={!text.trim()}
+                >
+                  <IconSend size={11} />
+                  <span>提问</span>
+                </button>
+              )}
+            </div>
           </div>
-
-          <div className="surf-ask-meta-right">
-            <button
-              ref={modelTriggerRef}
-              type="button"
-              className={`surf-micro-btn surf-model-trigger ${modelMenuOpen ? "active" : ""}`}
-              onClick={handleToggleModelMenu}
-              aria-haspopup="listbox"
-              aria-expanded={modelMenuOpen}
-              title={modelReady ? "切换当前 API 可用模型" : "配置模型与 API 密钥"}
-            >
-              <ModelBrandIcon
-                baseUrl={modelSettings?.baseUrl}
-                model={modelSettings?.model}
-                size={14}
-              />
-              <span className="surf-model-trigger-label">{modelLabel}</span>
-              <IconChevronDown
-                size={11}
-                className={`surf-model-chevron ${modelMenuOpen ? "open" : ""}`}
-              />
-            </button>
-
-            {running && onStop ? (
-              <button type="button" className="btn sm danger" onClick={onStop}>
-                <IconStop size={11} />
-                <span>停止</span>
-              </button>
-            ) : surfDrawer ? (
-              <button
-                type="button"
-                className="surf-drawer-send-icon"
-                onClick={handleSend}
-                disabled={!text.trim()}
-                title="发送（Enter）"
-                aria-label="发送"
-              >
-                <IconArrowUp size={14} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="surf-ask-submit"
-                onClick={handleSend}
-                disabled={!text.trim()}
-              >
-                <IconSend size={11} />
-                <span>提问</span>
-              </button>
-            )}
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

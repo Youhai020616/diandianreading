@@ -1,4 +1,5 @@
 import React from "react";
+import brandLogoUrl from "../../assets/brand/logo-small.svg";
 import { IconCheck, IconCopy, IconPenLine, IconSparkles } from "../Icons";
 import { MarkdownText } from "../MarkdownText";
 import { normalizeDisplayTools, summarizeToolTrace, type ChatMessage } from "./askPanelShared";
@@ -22,8 +23,8 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({
     <div className="msg-bubble">
       {message.role === "assistant" && (
         <div className="msg-assistant-head">
-          <span className="msg-assistant-seal">点</span>
-          <span>点点共读</span>
+          <img src={brandLogoUrl} alt="" className="msg-assistant-avatar" draggable={false} />
+          <span>问点点</span>
         </div>
       )}
 
