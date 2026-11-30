@@ -16,14 +16,18 @@ import {
 import { KindleConfigModal } from "./KindleConfigModal";
 import { EbookToolsSection } from "./settings/EbookToolsSection";
 import { ObsidianExportSettings } from "./settings/ObsidianExportSettings";
+import { StudyThemesSection } from "./settings/StudyThemesSection";
 import { TwinProfileSection } from "./settings/TwinProfileSection";
 import type { WeReadAuthRequest } from "../lib/wereadAuth";
 
+export type RouterSectionId = "twin" | "obsidian" | "router" | "themes";
+
 interface RouterViewProps {
   onBookMetadataChanged: (previousPath: string, updatedPath: string, title: string) => void;
-  initialSection?: "twin" | "obsidian" | "router";
+  initialSection?: RouterSectionId;
   onModalToggle: (open: boolean) => void;
   onEnsureBrowserOpen: () => void;
+  onPreviewStudyDesktop?: () => void;
   /** Opens the app-level WeRead QR modal (the only instance, so two modals never race). */
   onRequestWeReadAuth: (req: WeReadAuthRequest) => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
@@ -34,10 +38,11 @@ export const RouterView: React.FC<RouterViewProps> = ({
   initialSection = "router",
   onModalToggle,
   onEnsureBrowserOpen,
+  onPreviewStudyDesktop,
   onRequestWeReadAuth,
   onNotify,
 }) => {
-  const [section, setSection] = useState<"twin" | "obsidian" | "router">(initialSection);
+  const [section, setSection] = useState<RouterSectionId>(initialSection);
 
   // Connections Hub + Optional zlib CLI Router
   const [connections, setConnections] = useState<ConnectionsSnapshot | null>(null);
@@ -234,6 +239,13 @@ export const RouterView: React.FC<RouterViewProps> = ({
         </button>
         <button
           type="button"
+          className={`section-tab ${section === "themes" ? "active" : ""}`}
+          onClick={() => setSection("themes")}
+        >
+          书房主题
+        </button>
+        <button
+          type="button"
           className={`section-tab ${section === "twin" ? "active" : ""}`}
           onClick={() => setSection("twin")}
         >
@@ -252,6 +264,13 @@ export const RouterView: React.FC<RouterViewProps> = ({
         <div className="surf-doc-container">
           {/* Kept mounted while hidden so unsaved PROFILE.md / STYLE.md edits survive tab switches. */}
           <div hidden={section !== "twin"}><TwinProfileSection onNotify={onNotify} /></div>
+
+        {section === "themes" && (
+          <StudyThemesSection
+            onPreviewStudyDesktop={onPreviewStudyDesktop}
+            onNotify={onNotify}
+          />
+        )}
 
         {section === "obsidian" && <ObsidianExportSettings />}
 
