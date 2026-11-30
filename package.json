@@ -1,7 +1,7 @@
 {
   "name": "diandianreading",
   "productName": "点点读书",
-  "version": "2.0.0-alpha.0",
+  "version": "2.0.0-beta.0",
   "license": "MIT",
   "private": true,
   "description": "Local-first AI reading, personal voice writing, and visual card studio (Electron + DeepSeek Harness)",
@@ -32,7 +32,6 @@
     "fflate": "0.8.3",
     "saxes": "^6.0.0",
     "sharp": "0.35.5",
-    "three": "^0.187.0",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {
@@ -47,6 +46,7 @@
     "foliate-js": "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "three": "^0.187.0",
     "typescript": "~5.9.2",
     "vite": "^8.2.0",
     "vitest": "^4.1.10"
