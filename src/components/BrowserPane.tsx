@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { measureLayoutViewportRect } from "../app/browserBounds";
 import type { ModulePaneId } from "../app/workspaceLayout";
 import type { BrowserStateSnapshot } from "../types/desktop";
 import {
@@ -61,12 +62,13 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   const captureInFlightRef = useRef(false);
   const captureSeqRef = useRef(0);
   const clearBackdropTimerRef = useRef<number | null>(null);
-  const lastAppliedRef = useRef<{ width: number; fullHeight: number; yielded: boolean } | null>(null);
+  const lastAppliedRef = useRef<{ x: number; width: number; fullHeight: number; yielded: boolean } | null>(null);
   const lastSentBoundsRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
   const hasDockBackdropRef = useRef(false);
   const syncBoundsRef = useRef<() => void>(() => undefined);
   const [dockBackdrop, setDockBackdrop] = useState<{
     dataUrl: string;
+    x: number;
     top: number;
     height: number;
     width: number;
@@ -116,7 +118,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     let captureFallbackTimer: number | null = null;
 
     const measure = () => {
-      const rect = el.getBoundingClientRect();
+      const rect = measureLayoutViewportRect(el);
       let x = Math.max(0, Math.round(rect.left));
       const y = Math.max(0, Math.round(rect.top));
       let width = Math.max(0, Math.min(Math.round(rect.width), window.innerWidth - x));
@@ -145,6 +147,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
         : 0;
       const height = Math.max(0, m.fullHeight - bottomReserve);
       lastAppliedRef.current = {
+        x: m.x,
         width: m.width,
         fullHeight: m.fullHeight,
         yielded: yieldDock && m.overlapsDockX,
@@ -184,6 +187,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
             prev !== null &&
             !prev.yielded &&
             !browserState?.suppressed &&
+            Math.abs(prev.x - m.x) <= 4 &&
             Math.abs(prev.width - m.width) <= 4 &&
             Math.abs(prev.fullHeight - m.fullHeight) <= 4 &&
             m.fullHeight > DOCK_BOTTOM_RESERVE + 24 &&
@@ -232,6 +236,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
                   if (cancelled || captureSeqRef.current !== seq) return;
                   setDockBackdrop({
                     dataUrl: res.dataUrl,
+                    x: m.x,
                     top: capturedTop,
                     height: DOCK_STRIP_HEIGHT,
                     width: m.width,
@@ -251,10 +256,14 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
           return;
         }
 
-        // Already yielding for Dock; drop stale backdrop strip if pane dimensions changed substantially.
+        // Already yielding for Dock; drop stale backdrop strip if pane position/dimensions changed.
         setDockBackdrop((cur) => {
           if (!cur) return null;
-          if (Math.abs(cur.width - m.width) > 8 || Math.abs(cur.fullHeight - m.fullHeight) > 8) {
+          if (
+            Math.abs(cur.x - m.x) > 4 ||
+            Math.abs(cur.width - m.width) > 8 ||
+            Math.abs(cur.fullHeight - m.fullHeight) > 8
+          ) {
             return null;
           }
           return cur;
@@ -300,7 +309,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
       cancelAnimationFrame(applyRaf1);
       cancelAnimationFrame(applyRaf2);
     };
-  }, [layoutKey, dockVisible, genieHoldBounds, browserState?.suppressed, genieRestoring]);
+  }, [layoutKey, dockVisible, genieHoldBounds, browserState?.suppressed, genieRestoring, dragPreviewDataUrl !== null]);
 
   // Keep ResizeObserver & window resize listener stably mounted and rAF-coalesced so resizing
   // never tears down observers or spams redundant setBounds IPC calls per frame.

@@ -53,7 +53,9 @@ import {
 import {
   canMovePane,
   MODULE_PANE_IDS,
+  movePaneByStep,
   PANE_LABELS,
+  reorderPaneToTarget,
   type ModulePaneId,
 } from "./app/workspaceLayout";
 import { cleanQuoteDraftTitle, prepareDraftFromAssistantReply } from "./lib/draftCleanup";
@@ -112,8 +114,13 @@ export const App: React.FC = () => {
   const [draggingPane, setDraggingPane] = useState<ModulePaneId | null>(null);
   const [browserDragPreview, setBrowserDragPreview] = useState<string | null>(null);
   const [browserDragSettling, setBrowserDragSettling] = useState(false);
+  const browserDragSettlingRef = useRef(false);
+  browserDragSettlingRef.current = browserDragSettling;
   const [browserBoundsNonce, setBrowserBoundsNonce] = useState(0);
   const browserSettleTimerRef = useRef<number | null>(null);
+  const browserSettleSeqRef = useRef(0);
+  const swapCaptureSeqRef = useRef(0);
+  const flipAnimationsRef = useRef<Partial<Record<ModulePaneId, Animation>>>({});
   const [aiRunning, setAiRunning] = useState(false);
 
   // Live pointer-driven magnetic FLIP reordering state
@@ -458,6 +465,14 @@ export const App: React.FC = () => {
       if (browserSettleTimerRef.current !== null) {
         window.clearTimeout(browserSettleTimerRef.current);
       }
+      for (const anim of Object.values(flipAnimationsRef.current)) {
+        try {
+          anim?.cancel();
+        } catch {
+          // Ignore animation cancel errors during unmount
+        }
+      }
+      flipAnimationsRef.current = {};
       if (dockLeaveTimerRef.current !== null) {
         window.clearTimeout(dockLeaveTimerRef.current);
       }
@@ -465,6 +480,41 @@ export const App: React.FC = () => {
         window.clearTimeout(dockPeekTimerRef.current);
       }
     };
+  }, []);
+
+  const scheduleBrowserSettle = useCallback((anims: Array<Animation | null | undefined>, fallbackMs = 340) => {
+    if (browserSettleTimerRef.current !== null) {
+      window.clearTimeout(browserSettleTimerRef.current);
+      browserSettleTimerRef.current = null;
+    }
+    const seq = ++browserSettleSeqRef.current;
+    setBrowserDragSettling(true);
+
+    let finished = false;
+    const finishSettle = () => {
+      if (finished || browserSettleSeqRef.current !== seq) return;
+      if (activePaneDragRef.current?.activated) return;
+      finished = true;
+      if (browserSettleTimerRef.current !== null) {
+        window.clearTimeout(browserSettleTimerRef.current);
+        browserSettleTimerRef.current = null;
+      }
+      setBrowserDragSettling(false);
+      setBrowserDragPreview(null);
+      setBrowserBoundsNonce((n) => n + 1);
+    };
+
+    const running = anims.filter(
+      (anim): anim is Animation => Boolean(anim && anim.playState !== "finished" && anim.playState !== "idle"),
+    );
+
+    if (running.length === 0) {
+      window.requestAnimationFrame(finishSettle);
+      return;
+    }
+
+    browserSettleTimerRef.current = window.setTimeout(finishSettle, fallbackMs);
+    void Promise.allSettled(running.map((anim) => anim.finished)).then(finishSettle);
   }, []);
 
   const snapshotPaneLeftsForFlip = useCallback(() => {
@@ -478,20 +528,103 @@ export const App: React.FC = () => {
     flipBeforeLeftsRef.current = map;
   }, []);
 
+  const runPaneOrderSwapWithPreview = useCallback(
+    (computeNextOrder: (curr: ModulePaneId[]) => ModulePaneId[], applyOrder: () => void) => {
+      const currentOrder = paneOrderRef.current;
+      const nextOrder = computeNextOrder(currentOrder);
+      if (
+        nextOrder.length === currentOrder.length &&
+        nextOrder.every((item, idx) => item === currentOrder[idx])
+      ) {
+        return;
+      }
+
+      // Live pointer drags already suppress WebContentsView and hold a fresh snapshot.
+      if (activePaneDragRef.current?.activated) {
+        snapshotPaneLeftsForFlip();
+        applyOrder();
+        return;
+      }
+
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const prevVis = currentOrder.filter((id) => paneOpen[id]);
+      const nextVis = nextOrder.filter((id) => paneOpen[id]);
+      const browserSlotChanged =
+        paneOpen.browser &&
+        !reading &&
+        prevVis.indexOf("browser") !== -1 &&
+        prevVis.indexOf("browser") !== nextVis.indexOf("browser");
+
+      if (!browserSlotChanged || reducedMotion) {
+        snapshotPaneLeftsForFlip();
+        applyOrder();
+        if (browserSlotChanged) {
+          setBrowserBoundsNonce((n) => n + 1);
+        }
+        return;
+      }
+
+      // Rapid repeated clicks while already settling: reuse active preview/suppression immediately.
+      if (browserDragSettlingRef.current) {
+        swapCaptureSeqRef.current += 1;
+        snapshotPaneLeftsForFlip();
+        applyOrder();
+        return;
+      }
+
+      const seq = ++swapCaptureSeqRef.current;
+      const browserEl = paneRefs.current.browser;
+      const bRect = browserEl?.getBoundingClientRect();
+      const capturePromise =
+        bRect && bRect.width > 20 && bRect.height > 20
+          ? Promise.race([
+              window.diandian.app
+                .capturePane({
+                  kind: "browser",
+                  rect: { x: bRect.left, y: bRect.top, width: bRect.width, height: bRect.height },
+                  toolbarHeight: 38,
+                })
+                .then((res) => res?.dataUrl ?? null)
+                .catch(() => null),
+              new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 80)),
+            ])
+          : Promise.resolve(null);
+
+      void capturePromise.then((dataUrl) => {
+        if (swapCaptureSeqRef.current !== seq) return;
+        if (dataUrl) {
+          setBrowserDragPreview(dataUrl);
+        }
+        // Suppress native WebContentsView before the 280ms FLIP slide begins so it never overlays sibling panes.
+        setBrowserDragSettling(true);
+        void window.diandian.browser.setSuppressed(true);
+        snapshotPaneLeftsForFlip();
+        applyOrder();
+      });
+    },
+    [paneOpen, reading, snapshotPaneLeftsForFlip],
+  );
+
   const movePaneSmooth = useCallback(
     (id: ModulePaneId, delta: -1 | 1) => {
-      snapshotPaneLeftsForFlip();
-      movePane(id, delta);
+      runPaneOrderSwapWithPreview(
+        (curr) => movePaneByStep(curr, id, delta, paneOpen),
+        () => movePane(id, delta),
+      );
     },
-    [movePane, snapshotPaneLeftsForFlip],
+    [movePane, paneOpen, runPaneOrderSwapWithPreview],
   );
 
   const reorderPaneSmooth = useCallback(
     (draggedId: ModulePaneId, targetId: ModulePaneId, placement: "before" | "after" = "before") => {
-      snapshotPaneLeftsForFlip();
-      reorderPane(draggedId, targetId, placement);
+      runPaneOrderSwapWithPreview(
+        (curr) => reorderPaneToTarget(curr, draggedId, targetId, placement),
+        () => reorderPane(draggedId, targetId, placement),
+      );
     },
-    [reorderPane, snapshotPaneLeftsForFlip],
+    [reorderPane, runPaneOrderSwapWithPreview],
   );
 
   // Smoothly FLIP-slide displaced panes whenever paneOrder changes (during live drag OR ←/→ clicks).
@@ -506,11 +639,23 @@ export const App: React.FC = () => {
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
+    let browserFlipAnim: Animation | null = null;
+
     for (const id of MODULE_PANE_IDS) {
       const el = paneRefs.current[id];
       const oldLeft = before[id];
       if (!el || oldLeft === undefined) continue;
       if (el.offsetWidth < 10) continue;
+
+      const prevAnim = flipAnimationsRef.current[id];
+      if (prevAnim) {
+        try {
+          prevAnim.cancel();
+        } catch {
+          // Ignore cancel error on finished animation
+        }
+        delete flipAnimationsRef.current[id];
+      }
 
       if (drag && drag.activated && drag.id === id) {
         // Keep the grabbed pane glued smoothly under the user's cursor after its flex slot swaps!
@@ -523,16 +668,42 @@ export const App: React.FC = () => {
       const newSlotLeft = el.offsetLeft + stageLeft;
       const dx = oldLeft - newSlotLeft;
       if (!reducedMotion && Math.abs(dx) > 2 && typeof el.animate === "function") {
-        el.animate(
+        const anim = el.animate(
           [
             { transform: `translate3d(${dx.toFixed(1)}px, 0px, 0)` },
             { transform: "translate3d(0px, 0px, 0)" },
           ],
           { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
         );
+        flipAnimationsRef.current[id] = anim;
+        const clearSlot = () => {
+          if (flipAnimationsRef.current[id] === anim) {
+            delete flipAnimationsRef.current[id];
+          }
+        };
+        anim.addEventListener("finish", clearSlot, { once: true });
+        anim.addEventListener("cancel", clearSlot, { once: true });
+        if (id === "browser") {
+          browserFlipAnim = anim;
+        }
       }
     }
-  }, [paneOrder]);
+
+    // For non-drag swaps (←/→ click or Dock icon reorder), keep WebContentsView suppressed until
+    // the browser pane's 280ms FLIP finishes, then force an exact post-transform bounds sync.
+    if (!(drag && drag.activated)) {
+      if (paneOpen.browser && !reading) {
+        if (browserFlipAnim) {
+          scheduleBrowserSettle([browserFlipAnim], 340);
+        } else if (browserDragSettlingRef.current) {
+          scheduleBrowserSettle([], 60);
+        }
+      } else if (browserDragSettlingRef.current) {
+        setBrowserDragSettling(false);
+        setBrowserDragPreview(null);
+      }
+    }
+  }, [paneOrder, paneOpen.browser, reading, scheduleBrowserSettle]);
 
   const handlePaneDragStart = useCallback(
     (id: ModulePaneId, e: React.PointerEvent<HTMLButtonElement>) => {
@@ -548,8 +719,10 @@ export const App: React.FC = () => {
       if (browserSettleTimerRef.current !== null) {
         window.clearTimeout(browserSettleTimerRef.current);
         browserSettleTimerRef.current = null;
+        browserSettleSeqRef.current += 1;
         setBrowserDragSettling(false);
       }
+      swapCaptureSeqRef.current += 1;
 
       activePaneDragRef.current = {
         id,
@@ -610,7 +783,7 @@ export const App: React.FC = () => {
 
         if (drag && drag.activated) {
           const el = paneRefs.current[drag.id];
-          let didAnimateSettle = false;
+          let settleAnim: Animation | null = null;
           if (el) {
             const slotLeft = el.offsetLeft + (stageRef.current?.getBoundingClientRect().left ?? 0);
             const remainingDx = drag.currentVisualLeft - slotLeft;
@@ -619,8 +792,7 @@ export const App: React.FC = () => {
               typeof window !== "undefined" &&
               window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
             if (!reducedMotion && Math.abs(remainingDx) > 2 && typeof el.animate === "function") {
-              didAnimateSettle = true;
-              el.animate(
+              settleAnim = el.animate(
                 [
                   { transform: `translate3d(${remainingDx.toFixed(1)}px, 0px, 0) scale(0.985)` },
                   { transform: "translate3d(0px, 0px, 0) scale(1)" },
@@ -630,16 +802,15 @@ export const App: React.FC = () => {
             }
           }
 
-          // Keep WebContentsView suppressed & showing its crisp snapshot until the 220ms settle
-          // finishes, then force an exact post-transform bounds sync (prevents 1.5% scale clip!).
-          if (paneOpen.browser && !reading && didAnimateSettle) {
-            setBrowserDragSettling(true);
-            browserSettleTimerRef.current = window.setTimeout(() => {
-              browserSettleTimerRef.current = null;
-              setBrowserDragSettling(false);
-              setBrowserDragPreview(null);
-              setBrowserBoundsNonce((n) => n + 1);
-            }, 240);
+          // Keep WebContentsView suppressed & showing its crisp snapshot until BOTH the dropped
+          // pane's settle animation AND any in-flight browser FLIP animation complete, then force
+          // an exact post-transform bounds sync (prevents stale X or 1.5% scale clip).
+          const browserFlipAnim = flipAnimationsRef.current.browser ?? null;
+          const pendingAnims = [settleAnim, browserFlipAnim].filter(
+            (anim): anim is Animation => Boolean(anim && anim.playState !== "finished" && anim.playState !== "idle"),
+          );
+          if (paneOpen.browser && !reading && pendingAnims.length > 0) {
+            scheduleBrowserSettle(pendingAnims, 340);
             return;
           }
           setBrowserDragPreview(null);
@@ -739,7 +910,7 @@ export const App: React.FC = () => {
       window.addEventListener("blur", onUp);
       window.addEventListener("keydown", onKeyDown);
     },
-    [paneOpen.browser, reading, reorderPaneSmooth],
+    [paneOpen.browser, reading, reorderPaneSmooth, scheduleBrowserSettle],
   );
 
   const [petVisible, setPetVisible] = useState(true);
