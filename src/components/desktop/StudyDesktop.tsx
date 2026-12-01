@@ -38,6 +38,7 @@ import {
   type StudyAtmosphereOverride,
 } from "./studyWeather";
 import { StudyWindowSkyCanvas } from "./StudyWindowSkyCanvas";
+import { PixelRoomCanvas } from "./PixelRoomCanvas";
 
 const LazyNeonDioramaDesktop = React.lazy(() =>
   import("./NeonDioramaDesktop").then((mod) => ({ default: mod.NeonDioramaDesktop })),
@@ -200,6 +201,9 @@ function formatClock(date: Date): { clock: string; dateLine: string } {
  * - Tactile interactive hotspots (Desk Lamp, Coffee Mug with live steam, Silver Laptop with live screen,
  *   Open Notebook, Tall Oak Bookcase launching our 60fps 3D BookRailShelf drawer)
  * - Autonomous roaming Golden Retriever walking across the painted oak planks & woven wool rug
+ *
+ * Also hosts the「像素书房」theme (`renderer: "pixel-canvas"`): the illustrated layers and weather canvas
+ * are swapped for a single procedurally drawn PixelRoomCanvas that shares the same hotspot geometry.
  */
 const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyRoomThemeId }> = ({
   roomThemeId,
@@ -538,6 +542,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
 
   const { clock, dateLine } = formatClock(now);
   const weatherGlyph = getWeatherGlyph(resolvedWeather.condition, resolvedWeather.solarPhase);
+  const isPixelRoom = roomTheme.renderer === "pixel-canvas";
 
   return (
     <div
@@ -661,7 +666,9 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         </div>
         {/* Layer 0: 60fps Live Real-Location Weather Canvas + 3D Swinging Glass Casement Sashes */}
         <div className={`study-window-sky-slot ${windowSoundOpen ? "is-open" : ""}`}>
-          <StudyWindowSkyCanvas weather={resolvedWeather} windowOpen={windowSoundOpen} />
+          {!isPixelRoom && (
+            <StudyWindowSkyCanvas weather={resolvedWeather} windowOpen={windowSoundOpen} />
+          )}
           <div className="study-window-closed-glare" aria-hidden="true" />
           <div className="study-window-casements" aria-hidden="true">
             <div className="study-casement-leaf is-left">
@@ -675,39 +682,50 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
           </div>
         </div>
 
-        {/* Layer 1: 4 Pixel-Locked Global Illumination Room Layers (smooth crossfade, zero jitter) */}
-        <img
-          src={roomTheme.assets.day}
-          alt=""
-          loading="eager"
-          decoding="sync"
-          draggable={false}
-          className={`study-room-layer ${lightingState === "day" ? "is-active" : ""}`}
-        />
-        <img
-          src={roomTheme.assets.sunset}
-          alt=""
-          loading="eager"
-          decoding="sync"
-          draggable={false}
-          className={`study-room-layer ${lightingState === "sunset" ? "is-active" : ""}`}
-        />
-        <img
-          src={roomTheme.assets.nightOn}
-          alt=""
-          loading="eager"
-          decoding="sync"
-          draggable={false}
-          className={`study-room-layer ${lightingState === "night-on" ? "is-active" : ""}`}
-        />
-        <img
-          src={roomTheme.assets.nightOff}
-          alt=""
-          loading="eager"
-          decoding="sync"
-          draggable={false}
-          className={`study-room-layer ${lightingState === "night-off" ? "is-active" : ""}`}
-        />
+        {/* Layer 1: either the 4 pixel-locked illustrated room layers (smooth crossfade, zero jitter)
+            or the procedurally drawn pixel room, which paints its own pixel sky behind the window glass. */}
+        {isPixelRoom ? (
+          <PixelRoomCanvas
+            lightingState={lightingState}
+            weather={resolvedWeather}
+            windowOpen={windowSoundOpen}
+          />
+        ) : (
+          <>
+            <img
+              src={roomTheme.assets.day}
+              alt=""
+              loading="eager"
+              decoding="sync"
+              draggable={false}
+              className={`study-room-layer ${lightingState === "day" ? "is-active" : ""}`}
+            />
+            <img
+              src={roomTheme.assets.sunset}
+              alt=""
+              loading="eager"
+              decoding="sync"
+              draggable={false}
+              className={`study-room-layer ${lightingState === "sunset" ? "is-active" : ""}`}
+            />
+            <img
+              src={roomTheme.assets.nightOn}
+              alt=""
+              loading="eager"
+              decoding="sync"
+              draggable={false}
+              className={`study-room-layer ${lightingState === "night-on" ? "is-active" : ""}`}
+            />
+            <img
+              src={roomTheme.assets.nightOff}
+              alt=""
+              loading="eager"
+              decoding="sync"
+              draggable={false}
+              className={`study-room-layer ${lightingState === "night-off" ? "is-active" : ""}`}
+            />
+          </>
+        )}
 
         {/* Soft atmospheric mood wash for daytime rain / storm / snow */}
         <div className="study-room-weather-tint" aria-hidden="true" />

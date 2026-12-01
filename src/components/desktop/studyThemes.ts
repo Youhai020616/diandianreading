@@ -4,8 +4,8 @@ import roomNightOnUrl from "../../assets/study-room/room-night-on.webp";
 import roomSunsetUrl from "../../assets/study-room/room-sunset.webp";
 import neonDioramaPreviewUrl from "../../assets/study-room/neon-diorama-preview.webp";
 
-export type StudyRoomThemeId = "nordic-storybook" | "neon-diorama";
-export type StudyRoomRendererKind = "illustrated" | "three-diorama";
+export type StudyRoomThemeId = "nordic-storybook" | "neon-diorama" | "pixel-retro";
+export type StudyRoomRendererKind = "illustrated" | "three-diorama" | "pixel-canvas";
 
 export interface StudyRoomThemeConfig {
   id: StudyRoomThemeId;
@@ -95,6 +95,34 @@ export const STUDY_ROOM_THEMES: ReadonlyArray<StudyRoomThemeConfig> = [
     sceneWidth: 1920,
     sceneHeight: 1080,
     essentialSpanX: { left: 0.05, right: 0.95 },
+    assets: {
+      day: roomDayUrl,
+      sunset: roomSunsetUrl,
+      nightOn: roomNightOnUrl,
+      nightOff: roomNightOffUrl,
+    },
+    walkableFloor: {
+      minX: 0.545,
+      maxX: 0.915,
+      minY: 0.765,
+      maxY: 0.935,
+      deskVisitSpot: { nx: 0.56, ny: 0.85 },
+      initialSpot: { nx: 0.72, ny: 0.86 },
+    },
+  },
+  {
+    // Procedurally drawn on a 480x270 pixel grid (see PixelRoomCanvas); `assets` is only a fallback
+    // for callers that still expect an illustrated preview image.
+    id: "pixel-retro",
+    renderer: "pixel-canvas",
+    name: "像素书房",
+    subtitle: "复古像素风书房 · 程序化绘制、像素窗外天气与四态光照，无需任何图片素材",
+    badge: "内置像素主题",
+    tags: ["程序化像素绘制", "像素窗外天气", "四态光照", "像素书柜与书脊", "陪伴小金毛"],
+    cssClass: "room-theme-pixel-retro",
+    sceneWidth: 1920,
+    sceneHeight: 1080,
+    essentialSpanX: { left: 0.032, right: 0.935 },
     assets: {
       day: roomDayUrl,
       sunset: roomSunsetUrl,

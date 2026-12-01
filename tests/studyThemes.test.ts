@@ -10,15 +10,21 @@ import {
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 
 describe("built-in study room themes", () => {
-  it("registers both built-in themes with distinct renderers", () => {
+  it("registers all three built-in themes with distinct renderers", () => {
     const ids = STUDY_ROOM_THEMES.map((t) => t.id);
-    expect(ids).toEqual(["nordic-storybook", "neon-diorama"]);
+    expect(ids).toEqual(["nordic-storybook", "neon-diorama", "pixel-retro"]);
 
     const nordic = getStudyRoomTheme("nordic-storybook");
     const neon = getStudyRoomTheme("neon-diorama");
+    const pixel = getStudyRoomTheme("pixel-retro");
     expect(nordic.renderer).toBe("illustrated");
     expect(neon.renderer).toBe("three-diorama");
     expect(neon.previewImage).toBeTruthy();
+    // The pixel room is drawn procedurally, so it ships no artwork of its own.
+    expect(pixel.renderer).toBe("pixel-canvas");
+    expect(pixel.previewImage).toBeUndefined();
+    expect(pixel.assets).toEqual(nordic.assets);
+    expect(pixel.walkableFloor).toEqual(nordic.walkableFloor);
     expect(getStudyRoomTheme("non-existent").id).toBe(DEFAULT_STUDY_ROOM_THEME_ID);
   });
 

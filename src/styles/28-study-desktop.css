@@ -240,6 +240,29 @@
   opacity: 1;
 }
 
+/* ==================== Theme #3「像素书房」: procedural pixel room (PixelRoomCanvas.tsx) ==================== */
+
+/* 480x270 logical grid upscaled with nearest-neighbour so every cell stays a crisp square */
+.study-pixel-canvas {
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+/* The pixel room is opaque outside its window hole, so glass glare & swinging casements must sit above it */
+.room-theme-pixel-retro .study-window-sky-slot {
+  z-index: 4;
+}
+
+/* Pixel furniture has hard edges: drop the illustrated-theme perspective tweaks */
+.room-theme-pixel-retro .study-laptop-screen-overlay {
+  transform: none;
+  border-radius: 0;
+}
+
+.room-theme-pixel-retro .study-mug-steam-anchor {
+  top: 75.5%;
+}
+
 /* Subtle cool diffused wash when daytime weather is rainy, stormy, snowy, or overcast */
 .study-room-weather-tint {
   position: absolute;
