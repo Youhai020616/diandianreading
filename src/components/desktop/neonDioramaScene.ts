@@ -529,6 +529,8 @@ export class NeonDioramaEngine {
   private disposed = false;
   private lastWidth = 0;
   private lastHeight = 0;
+  /** Set when a resize changed the measured size but the WebGL drawing buffer has not been resized yet. */
+  private canvasSizeDirty = false;
   private ro: ResizeObserver;
   private startTime = performance.now();
   private lastFrameTime = performance.now();
@@ -591,7 +593,10 @@ export class NeonDioramaEngine {
     this.bindEvents();
     this.syncSize(true);
 
-    this.ro = new ResizeObserver(() => this.syncSize(true));
+    // Never resize the WebGL drawing buffer inside ResizeObserver: `setSize` resets the canvas, which
+    // clears it right before paint and strobes on every step of a window drag-resize. Only measure here
+    // and let `tick` apply the size immediately before rendering.
+    this.ro = new ResizeObserver(() => this.syncSize(false));
     this.ro.observe(this.container);
 
     this.callbacks.onLoadStateChange?.("loading");
@@ -1371,6 +1376,8 @@ export class NeonDioramaEngine {
 
     if (immediate) {
       this.renderer.setSize(w, h, false);
+    } else {
+      this.canvasSizeDirty = true;
     }
   }
 
@@ -1605,6 +1612,13 @@ export class NeonDioramaEngine {
     this.lastFrameTime = nowMs;
     const elapsed = (nowMs - this.startTime) * 0.001;
 
+    // Apply a pending drawing-buffer resize in the same task as the render below so the cleared
+    // canvas is never presented on its own (see constructor note about ResizeObserver strobing).
+    if (this.canvasSizeDirty) {
+      this.canvasSizeDirty = false;
+      this.renderer.setSize(this.lastWidth, this.lastHeight, false);
+    }
+
     // 1. Silky exponential camera flight for both Overview orbit & Station close-ups
     const camSpeed = this.cameraView === "overview" ? 6.8 : 5.6;
     const camDamp = 1 - Math.exp(-camSpeed * dt);
@@ -1656,6 +1670,17 @@ export class NeonDioramaEngine {
     this.renderer.render(this.scene, this.camera);
   };
 
+  /**
+   * Embedded OS overlays fade via a 0.22s CSS transition, so `visible` must not chatter. Show once the
+   * camera is within `showDistance` of its target, but only hide again past twice that distance: a window
+   * drag-resize keeps shifting the focus pose (it depends on aspect ratio) and would otherwise blink the
+   * overlay on every resize step. View switches reset the emitted rect, so leaving a station is unaffected.
+   */
+  private isOverlaySettled(currentlyVisible: boolean, showDistance: number): boolean {
+    const distance = this.currentCamPos.distanceTo(this.desiredCamPos);
+    return distance < (currentlyVisible ? showDistance * 2 : showDistance);
+  }
+
   private syncMonitorOverlayRect(): void {
     if (!this.callbacks.onMonitorScreenRect) return;
     if (this.cameraView !== "monitor" || !this.monitorWorldBox || this.lastWidth <= 0 || this.lastHeight <= 0) {
@@ -1681,7 +1706,7 @@ export class NeonDioramaEngine {
     const width = Math.max(0, Math.abs(x2 - x1));
     const height = Math.max(0, Math.abs(y2 - y1));
     const visible =
-      this.currentCamPos.distanceTo(this.desiredCamPos) < 1.15 &&
+      this.isOverlaySettled(Boolean(this.lastEmittedMonitorRect?.visible), 1.15) &&
       width >= 260 &&
       height >= 160;
 
@@ -1727,7 +1752,7 @@ export class NeonDioramaEngine {
     const width = Math.max(0, Math.abs(x2 - x1));
     const height = Math.max(0, Math.abs(y2 - y1));
     const visible =
-      this.currentCamPos.distanceTo(this.desiredCamPos) < 1.35 &&
+      this.isOverlaySettled(Boolean(this.lastEmittedTvRect?.visible), 1.35) &&
       width >= 300 &&
       height >= 180;
 
@@ -1774,7 +1799,7 @@ export class NeonDioramaEngine {
     const width = Math.max(0, Math.abs(x2 - x1));
     const height = Math.max(0, Math.abs(y2 - y1));
     const visible =
-      this.currentCamPos.distanceTo(this.desiredCamPos) < 1.35 &&
+      this.isOverlaySettled(Boolean(this.lastEmittedPinboardRect?.visible), 1.35) &&
       width >= 280 &&
       height >= 160;
 
