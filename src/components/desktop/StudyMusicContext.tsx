@@ -8,7 +8,7 @@ import type {
   PublicLocalAudioTrack,
   SyncedLyricLine,
 } from "../../types/desktop";
-import { DIORAMA_MUSIC_TRACKS } from "./neonDioramaScene";
+import { DIORAMA_MUSIC_TRACKS } from "./dioramaMusicTracks";
 import {
   SOUND_KIND_LABELS,
   StudyAmbientAudioEngine,

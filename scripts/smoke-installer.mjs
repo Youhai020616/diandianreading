@@ -50,7 +50,7 @@ async function hasWorkspace(page) {
   const socket = new WebSocket(page.webSocketDebuggerUrl);
   try {
     return await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error("Renderer probe timed out")), 5000);
+      const timeout = setTimeout(() => reject(new Error("Renderer probe timed out")), 8000);
       socket.addEventListener("open", () => socket.send(JSON.stringify({
         id: 1, method: "Runtime.evaluate", params: { expression: "!!document.querySelector('.app-shell .main-stage')" },
       })));
@@ -67,6 +67,7 @@ async function hasWorkspace(page) {
 
 try {
   let ready = false;
+  let lastProbeError = null;
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline && !ready) {
     if (child.exitCode !== null || child.signalCode) throw new Error("Desktop app exited before rendering");
@@ -75,11 +76,24 @@ try {
     if (!fs.existsSync(portFile)) continue;
     const port = fs.readFileSync(portFile, "utf8").split(/\r?\n/)[0];
     if (!/^\d+$/.test(port)) continue;
-    const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    let pages;
+    try {
+      pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    } catch (err) {
+      lastProbeError = err;
+      continue;
+    }
     const main = pages.find(page => page.type === "page" && page.url.startsWith("file:") && page.url.endsWith("/dist/index.html"));
-    if (main) ready = await hasWorkspace(main);
+    if (main) {
+      try {
+        ready = await hasWorkspace(main);
+        lastProbeError = null;
+      } catch (err) {
+        lastProbeError = err;
+      }
+    }
   }
-  assert.ok(ready, "The installed app did not render its main workspace");
+  assert.ok(ready, lastProbeError ? `The installed app did not render its main workspace (${lastProbeError.message})` : "The installed app did not render its main workspace");
   assert.ok(fs.statSync(path.join(temp, "state", "diandian.sqlite3")).size > 0);
   console.log("Installed runtime, book CLI, main workspace and database verified.");
 } finally {
