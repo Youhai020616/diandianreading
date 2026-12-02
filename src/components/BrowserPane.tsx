@@ -1,13 +1,25 @@
 import React, { useEffect, useRef, useState } from "react";
 import { measureLayoutViewportRect } from "../app/browserBounds";
+import {
+  buildLocalOmniboxSuggestions,
+  getBrowserSearchEngine,
+  isBrowserSearchEngineId,
+  loadBrowserSearchEngineId,
+  resolveBrowserOmniboxInput,
+  saveBrowserSearchEngineId,
+  subscribeBrowserSearchEngine,
+  type BrowserSearchEngineId,
+} from "../app/browserOmnibox";
 import type { ModulePaneId } from "../app/workspaceLayout";
-import type { BrowserStateSnapshot } from "../types/desktop";
+import type { BrowserStateSnapshot, OmniboxSuggestionItem } from "../types/desktop";
 import {
   IconArrowLeft,
   IconArrowRight,
+  IconChevronDown,
   IconClose,
   IconMoreHorizontal,
   IconRefresh,
+  SearchEngineIcon,
 } from "./Icons";
 import { OrbitalLoader } from "./OrbitalLoader";
 import { PaneDragGrip, PaneWindowControls } from "./PaneWindowControls";
@@ -57,6 +69,17 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const omniboxRef = useRef<HTMLDivElement | null>(null);
+  const engineBtnRef = useRef<HTMLButtonElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const selectOnMouseUpRef = useRef(false);
+  const suggestSeqRef = useRef(0);
+  const suggestDebounceRef = useRef<number | null>(null);
+  const suggestBlurTimerRef = useRef<number | null>(null);
+  const suggestionsRef = useRef<OmniboxSuggestionItem[]>([]);
+  const activeSuggestIdxRef = useRef<number>(-1);
+  const suggestionsVisibleRef = useRef(false);
+  const lastRemoteEngineRef = useRef<string | null>(null);
   const lastHorizontalRef = useRef<{ x: number; width: number } | null>(null);
   const dockYieldingRef = useRef(false);
   const captureInFlightRef = useRef(false);
@@ -79,17 +102,117 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   const formatAddressUrl = (raw?: string | null) =>
     !raw || raw.startsWith("data:") ? "" : raw;
   const [urlInput, setUrlInput] = useState(() => formatAddressUrl(activeTab?.url));
+  const [searchEngineId, setSearchEngineId] = useState<BrowserSearchEngineId>(() => loadBrowserSearchEngineId());
+  const [engineMenuOpen, setEngineMenuOpen] = useState(false);
+  const activeEngine = getBrowserSearchEngine(searchEngineId);
 
   useEffect(() => {
     setUrlInput(formatAddressUrl(activeTab?.url));
     setDockBackdrop(null);
   }, [activeTab?.id, activeTab?.url]);
 
+  useEffect(() => subscribeBrowserSearchEngine(setSearchEngineId), []);
+
+  // Keep top address bar and New Tab page search engine synced in both directions.
+  useEffect(() => {
+    const remoteId = browserState?.searchEngineId;
+    if (!remoteId || !isBrowserSearchEngineId(remoteId)) return;
+    if (lastRemoteEngineRef.current === remoteId) return;
+    lastRemoteEngineRef.current = remoteId;
+    setSearchEngineId(remoteId);
+    saveBrowserSearchEngineId(remoteId);
+  }, [browserState?.searchEngineId]);
+
+  const hideSuggestions = () => {
+    if (suggestDebounceRef.current !== null) {
+      window.clearTimeout(suggestDebounceRef.current);
+      suggestDebounceRef.current = null;
+    }
+    suggestSeqRef.current += 1;
+    suggestionsRef.current = [];
+    activeSuggestIdxRef.current = -1;
+    if (suggestionsVisibleRef.current) {
+      suggestionsVisibleRef.current = false;
+      void window.diandian.browser.hideOmniboxSuggestions().catch(() => undefined);
+    }
+  };
+
+  const pushSuggestionsPopover = (query: string, items: OmniboxSuggestionItem[], activeIndex: number) => {
+    if (items.length === 0) {
+      if (suggestionsVisibleRef.current) {
+        suggestionsVisibleRef.current = false;
+        void window.diandian.browser.hideOmniboxSuggestions().catch(() => undefined);
+      }
+      return;
+    }
+    const anchorRect = omniboxRef.current?.getBoundingClientRect();
+    if (!anchorRect) return;
+    suggestionsVisibleRef.current = true;
+    void window.diandian.browser
+      .showOmniboxSuggestions({
+        x: anchorRect.left,
+        y: anchorRect.bottom + 2,
+        width: anchorRect.width,
+        query,
+        items,
+        activeIndex,
+      })
+      .catch(() => undefined);
+  };
+
+  const triggerOmniboxSuggestions = (nextValue: string, engineIdOverride?: BrowserSearchEngineId) => {
+    const trimmed = nextValue.trim();
+    const targetEngine = engineIdOverride ?? searchEngineId;
+    if (suggestDebounceRef.current !== null) {
+      window.clearTimeout(suggestDebounceRef.current);
+      suggestDebounceRef.current = null;
+    }
+    if (!trimmed) {
+      hideSuggestions();
+      return;
+    }
+
+    const localItems = buildLocalOmniboxSuggestions(trimmed, targetEngine);
+    suggestionsRef.current = localItems;
+    activeSuggestIdxRef.current = -1;
+    pushSuggestionsPopover(trimmed, localItems, -1);
+
+    const seq = ++suggestSeqRef.current;
+    suggestDebounceRef.current = window.setTimeout(() => {
+      suggestDebounceRef.current = null;
+      void window.diandian.browser
+        .getSuggestions({ query: trimmed, engineId: targetEngine })
+        .then((remoteItems) => {
+          if (suggestSeqRef.current !== seq) return;
+          if (document.activeElement !== urlInputRef.current) return;
+          if (!Array.isArray(remoteItems) || remoteItems.length === 0) return;
+          suggestionsRef.current = remoteItems;
+          if (activeSuggestIdxRef.current >= remoteItems.length) {
+            activeSuggestIdxRef.current = -1;
+          }
+          pushSuggestionsPopover(trimmed, remoteItems, activeSuggestIdxRef.current);
+        })
+        .catch(() => undefined);
+    }, 100);
+  };
+
   useEffect(() => {
     return () => {
       if (clearBackdropTimerRef.current !== null) {
         window.clearTimeout(clearBackdropTimerRef.current);
         clearBackdropTimerRef.current = null;
+      }
+      if (suggestDebounceRef.current !== null) {
+        window.clearTimeout(suggestDebounceRef.current);
+        suggestDebounceRef.current = null;
+      }
+      if (suggestBlurTimerRef.current !== null) {
+        window.clearTimeout(suggestBlurTimerRef.current);
+        suggestBlurTimerRef.current = null;
+      }
+      if (suggestionsVisibleRef.current) {
+        suggestionsVisibleRef.current = false;
+        void window.diandian.browser.hideOmniboxSuggestions().catch(() => undefined);
       }
     };
   }, []);
@@ -102,6 +225,14 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
         onOpenRouterSettings();
       } else if (act.kind === "notified" && act.message) {
         onNotify(act.message, "info");
+      } else if (act.kind === "suggestion-picked") {
+        suggestionsVisibleRef.current = false;
+        suggestionsRef.current = [];
+        activeSuggestIdxRef.current = -1;
+        if (act.message) {
+          setUrlInput(act.message);
+        }
+        urlInputRef.current?.blur();
       }
     });
     return off;
@@ -131,8 +262,8 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
         lastHorizontalRef.current = { x, width };
       }
       const fullHeight = Math.max(0, Math.min(Math.round(rect.height), window.innerHeight - y));
-      // Fixed 240px half-width covers both the porcelain Dock pill (~236px) and any outermost hover tooltip.
-      const dockHalfW = 240;
+      // Fixed 296px half-width covers the porcelain Dock pill (including optional spinning Vinyl tile) and outermost hover tooltips.
+      const dockHalfW = 296;
       const dockCenterX = window.innerWidth / 2;
       const overlapsDockX = x < dockCenterX + dockHalfW && x + width > dockCenterX - dockHalfW;
       return { x, y, width, fullHeight, overlapsDockX };
@@ -336,12 +467,66 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
 
   const handleOpenUrl = async (e: React.FormEvent) => {
     e.preventDefault();
-    const target = urlInput.trim();
-    if (!target) return;
+    const chosenIdx = activeSuggestIdxRef.current;
+    const chosenSuggestion =
+      chosenIdx >= 0 && chosenIdx < suggestionsRef.current.length
+        ? suggestionsRef.current[chosenIdx]
+        : null;
+    hideSuggestions();
+    if (chosenSuggestion) {
+      setUrlInput(chosenSuggestion.url);
+      urlInputRef.current?.blur();
+      try {
+        await window.diandian.browser.openUrl(chosenSuggestion.url, false);
+      } catch (error) {
+        onNotify(error instanceof Error ? error.message : "网址格式受限", "error");
+      }
+      return;
+    }
     try {
-      await window.diandian.browser.openUrl(target, false);
+      const resolved = resolveBrowserOmniboxInput(urlInput, searchEngineId);
+      if (!resolved) return;
+      setUrlInput(resolved.url);
+      urlInputRef.current?.blur();
+      await window.diandian.browser.openUrl(resolved.url, false);
     } catch (error) {
       onNotify(error instanceof Error ? error.message : "网址格式受限", "error");
+    }
+  };
+
+  const handlePickSearchEngine = async () => {
+    hideSuggestions();
+    const anchorRect = omniboxRef.current?.getBoundingClientRect() ?? engineBtnRef.current?.getBoundingClientRect();
+    setEngineMenuOpen(true);
+    try {
+      const res = await window.diandian.browser.pickSearchEngine({
+        x: anchorRect ? anchorRect.left : 140,
+        y: anchorRect ? anchorRect.bottom + 2 : 38,
+        currentId: searchEngineId,
+      });
+      if (res?.selectedId && isBrowserSearchEngineId(res.selectedId)) {
+        const nextId = saveBrowserSearchEngineId(res.selectedId);
+        lastRemoteEngineRef.current = nextId;
+        setSearchEngineId(nextId);
+        void window.diandian.browser.setSearchEngine(nextId).catch(() => undefined);
+        const inputEl = urlInputRef.current;
+        if (inputEl) {
+          const currentTabUrl = formatAddressUrl(activeTab?.url);
+          const hasTypedQuery = urlInput.trim().length > 0 && urlInput.trim() !== currentTabUrl.trim();
+          inputEl.focus();
+          if (hasTypedQuery) {
+            const len = inputEl.value.length;
+            inputEl.setSelectionRange(len, len);
+            triggerOmniboxSuggestions(urlInput, nextId);
+          } else {
+            inputEl.select();
+          }
+        }
+      }
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "切换搜索引擎失败", "error");
+    } finally {
+      setEngineMenuOpen(false);
     }
   };
 
@@ -391,12 +576,84 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
         </button>
 
         <form className="browser-url-form" onSubmit={(e) => void handleOpenUrl(e)}>
-          <input
-            className="browser-url-input"
-            value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="输入网址（如 weread.qq.com）…"
-          />
+          <div ref={omniboxRef} className={`browser-omnibox ${engineMenuOpen ? "is-menu-open" : ""}`}>
+            <button
+              ref={engineBtnRef}
+              type="button"
+              className={`browser-engine-btn ${engineMenuOpen ? "is-open" : ""}`}
+              aria-expanded={engineMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => void handlePickSearchEngine()}
+              title={`当前默认搜索：${activeEngine.label}（点击切换）`}
+              aria-label={`切换搜索引擎，当前为 ${activeEngine.label}`}
+            >
+              <SearchEngineIcon engineId={activeEngine.id} size={13} />
+              <span className="browser-engine-label">{activeEngine.shortLabel}</span>
+              <IconChevronDown size={11} className="browser-engine-chevron" />
+            </button>
+            <span className="browser-omnibox-divider" aria-hidden="true" />
+            <input
+              ref={urlInputRef}
+              className="browser-url-input"
+              value={urlInput}
+              onChange={(e) => {
+                const next = e.target.value;
+                setUrlInput(next);
+                triggerOmniboxSuggestions(next);
+              }}
+              onFocus={(e) => {
+                if (suggestBlurTimerRef.current !== null) {
+                  window.clearTimeout(suggestBlurTimerRef.current);
+                  suggestBlurTimerRef.current = null;
+                }
+                selectOnMouseUpRef.current = true;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                if (suggestBlurTimerRef.current !== null) {
+                  window.clearTimeout(suggestBlurTimerRef.current);
+                }
+                suggestBlurTimerRef.current = window.setTimeout(() => {
+                  suggestBlurTimerRef.current = null;
+                  hideSuggestions();
+                }, 160);
+              }}
+              onMouseUp={(e) => {
+                if (selectOnMouseUpRef.current) {
+                  selectOnMouseUpRef.current = false;
+                  e.preventDefault();
+                }
+              }}
+              onKeyDown={(e) => {
+                const list = suggestionsRef.current;
+                if (e.key === "ArrowDown" && suggestionsVisibleRef.current && list.length > 0) {
+                  e.preventDefault();
+                  const nextIdx = (activeSuggestIdxRef.current + 1) % list.length;
+                  activeSuggestIdxRef.current = nextIdx;
+                  pushSuggestionsPopover(urlInput.trim(), list, nextIdx);
+                  return;
+                }
+                if (e.key === "ArrowUp" && suggestionsVisibleRef.current && list.length > 0) {
+                  e.preventDefault();
+                  const nextIdx = activeSuggestIdxRef.current <= 0 ? list.length - 1 : activeSuggestIdxRef.current - 1;
+                  activeSuggestIdxRef.current = nextIdx;
+                  pushSuggestionsPopover(urlInput.trim(), list, nextIdx);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  if (suggestionsVisibleRef.current) {
+                    e.preventDefault();
+                    hideSuggestions();
+                    return;
+                  }
+                  setUrlInput(formatAddressUrl(activeTab?.url));
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder={`用${activeEngine.shortLabel}搜索，或输入网址…`}
+              spellCheck={false}
+            />
+          </div>
         </form>
 
         <button

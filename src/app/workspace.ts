@@ -5,7 +5,7 @@ export type StudioTab = "discover" | "library" | "notes" | "studio" | "notebook"
 
 export const TAB_LABELS: Record<StudioTab, string> = {
   discover: "搜书发现",
-  library: "本地书库",
+  library: "图书馆",
   notes: "阅读笔记",
   studio: "创作草稿",
   notebook: "主题空间",

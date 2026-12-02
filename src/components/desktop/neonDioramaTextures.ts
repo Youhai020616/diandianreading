@@ -231,34 +231,82 @@ function finalizeTexture(canvas: HTMLCanvasElement, mirrorHorizontal = false): T
   return tex;
 }
 
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function lerpRgb(
+  day: readonly [number, number, number],
+  night: readonly [number, number, number],
+  t: number,
+  alpha?: number,
+): string {
+  const r = Math.round(lerpNum(day[0], night[0], t));
+  const g = Math.round(lerpNum(day[1], night[1], t));
+  const b = Math.round(lerpNum(day[2], night[2], t));
+  return alpha === undefined ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+}
+
 /**
- * Deep nocturnal indigo vertical gradient + subtle center lavender spotlight rendered
- * directly inside WebGL (`alpha: false`), matching the AT010303/Room_Portfolio backdrop
- * (`#1f1635 -> #180e2b -> #100a1d`) without triggering Chromium Viz alpha-tile exhaustion.
+ * Product-matched studio backdrop rendered inside WebGL (`alpha: false`), smoothly
+ * crossfading between 点点读书's Cloud-Blue Porcelain Day palette (`#dcebff -> #ebf3ff -> #d2e3fb`)
+ * and Midnight Reading Slate-Navy Night palette (`#151e31 -> #101726 -> #0b101b`).
  */
-export function createBackdropSpotlightTexture(): THREE.CanvasTexture {
-  const [canvas, ctx] = makeCanvas(512, 512);
-  const bg = ctx.createLinearGradient(0, 0, 26, 512);
-  bg.addColorStop(0, "#1f1635");
-  bg.addColorStop(0.5, "#180e2b");
-  bg.addColorStop(1, "#100a1d");
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 512, 512);
+export function createDynamicBackdropTexture(initialNightMix = 0): {
+  texture: THREE.CanvasTexture;
+  update: (nightMix: number) => void;
+} {
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size, size);
+  const texture = finalizeTexture(canvas);
+  let lastMix = -1;
 
-  ctx.save();
-  ctx.translate(256, 250);
-  ctx.scale(0.84, 1.05);
-  const spot = ctx.createRadialGradient(0, 0, 12, 0, 0, 235);
-  spot.addColorStop(0, "rgba(74, 48, 128, 0.34)");
-  spot.addColorStop(0.55, "rgba(44, 28, 82, 0.16)");
-  spot.addColorStop(1, "rgba(16, 10, 29, 0)");
-  ctx.fillStyle = spot;
-  ctx.beginPath();
-  ctx.arc(0, 0, 235, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  const paint = (rawMix: number) => {
+    const t = Math.max(0, Math.min(1, rawMix));
+    if (Math.abs(t - lastMix) < 0.002) return;
+    lastMix = t;
 
-  return finalizeTexture(canvas);
+    const bg = ctx.createLinearGradient(0, 0, 14, size);
+    bg.addColorStop(0, lerpRgb([220, 235, 255], [21, 30, 49], t));
+    bg.addColorStop(0.5, lerpRgb([235, 243, 255], [16, 23, 38], t));
+    bg.addColorStop(1, lerpRgb([210, 227, 251], [11, 16, 27], t));
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, size, size);
+
+    // Center studio halo: luminous porcelain glow in Day, calm reading-blue spotlight in Night.
+    ctx.save();
+    ctx.translate(size * 0.5, size * 0.49);
+    ctx.scale(0.92, 1.04);
+    const radius = size * 0.48;
+    const spot = ctx.createRadialGradient(0, 0, 6, 0, 0, radius);
+    spot.addColorStop(0, lerpRgb([255, 255, 255], [72, 122, 224], t, lerpNum(0.76, 0.24, t)));
+    spot.addColorStop(0.54, lerpRgb([245, 250, 255], [38, 70, 138], t, lerpNum(0.32, 0.11, t)));
+    spot.addColorStop(1, lerpRgb([216, 232, 255], [11, 16, 27], t, 0));
+    ctx.fillStyle = spot;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Gentle edge vignette in Day mode so the diorama's white cream wall pops with studio depth.
+    const dayVignetteAlpha = (1 - t) * 0.14;
+    if (dayVignetteAlpha > 0.005) {
+      const vig = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.34, size * 0.5, size * 0.5, size * 0.72);
+      vig.addColorStop(0, "rgba(148, 184, 238, 0)");
+      vig.addColorStop(1, `rgba(148, 184, 238, ${dayVignetteAlpha.toFixed(3)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    texture.needsUpdate = true;
+  };
+
+  paint(initialNightMix);
+  return { texture, update: paint };
+}
+
+export function createBackdropSpotlightTexture(nightMix = 0): THREE.CanvasTexture {
+  return createDynamicBackdropTexture(nightMix).texture;
 }
 
 /** Soft radial glow sprite texture for the floating 3D Day/Night orb (zero postprocessing cost). */
@@ -272,6 +320,186 @@ export function createOrbGlowSpriteTexture(): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
   return finalizeTexture(canvas);
+}
+
+export interface VinylLaptopScreenState {
+  title?: string;
+  artist?: string;
+  sourceLabel?: string;
+  playing?: boolean;
+}
+
+/**
+ * Dynamic 3D laptop screen texture showing 点点书房's warm-walnut Vinyl Turntable
+ * instead of the original template's hardcoded static Spotify clone image.
+ */
+export function createVinylLaptopScreenCanvas(
+  initial: VinylLaptopScreenState = {},
+): { texture: THREE.CanvasTexture; update: (state: VinylLaptopScreenState) => void } {
+  const w = 1024;
+  const h = 640;
+  const [canvas, ctx] = makeCanvas(w, h);
+  const texture = finalizeTexture(canvas, false);
+
+  const paint = (state: VinylLaptopScreenState) => {
+    const title = state.title?.trim() || "点点书房 · 黑胶音乐台";
+    const artist = state.artist?.trim() || "支持本地无损导入 · 网易云歌单 · 书房精选";
+    const sourceLabel = state.sourceLabel?.trim() || "黑胶唱机";
+    const playing = Boolean(state.playing);
+
+    // Warm obsidian walnut backdrop
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, "#16141b");
+    bg.addColorStop(0.52, "#1c1821");
+    bg.addColorStop(1, "#121017");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle warm amber reading-lamp studio glow behind turntable
+    const glow = ctx.createRadialGradient(310, 320, 24, 310, 320, 340);
+    glow.addColorStop(0, playing ? "rgba(245, 168, 72, 0.28)" : "rgba(96, 148, 255, 0.16)");
+    glow.addColorStop(0.55, playing ? "rgba(217, 119, 6, 0.08)" : "rgba(59, 118, 246, 0.05)");
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+
+    // Left: Vinyl Turntable Platter + Concentric Grooves
+    const cx = 295;
+    const cy = 335;
+    const r = 192;
+
+    // Soft platter shadow
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy + 8, r + 14, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+    ctx.fill();
+
+    // Brushed metallic platter rim
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#2b2733";
+    ctx.fill();
+
+    // Vinyl disc body
+    const discGrad = ctx.createRadialGradient(cx - 48, cy - 52, 20, cx, cy, r);
+    discGrad.addColorStop(0, "#2c2a34");
+    discGrad.addColorStop(0.42, "#141319");
+    discGrad.addColorStop(0.75, "#1f1d27");
+    discGrad.addColorStop(1, "#0d0c11");
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = discGrad;
+    ctx.fill();
+
+    // Fine vinyl grooves
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.lineWidth = 1.2;
+    for (let gr = 82; gr < r - 10; gr += 11) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, gr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Center warm label
+    const labelGrad = ctx.createLinearGradient(cx - 66, cy - 66, cx + 66, cy + 66);
+    labelGrad.addColorStop(0, playing ? "#f59e0b" : "#3b76f6");
+    labelGrad.addColorStop(1, playing ? "#c2410c" : "#1d4ed8");
+    ctx.beginPath();
+    ctx.arc(cx, cy, 68, 0, Math.PI * 2);
+    ctx.fillStyle = labelGrad;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Spindle center hole
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.fillStyle = "#16141b";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+    ctx.fillStyle = "#e2c799";
+    ctx.fill();
+
+    // Brass tonearm
+    const pivotX = cx + 196;
+    const pivotY = cy - 160;
+    ctx.beginPath();
+    ctx.arc(pivotX, pivotY, 22, 0, Math.PI * 2);
+    ctx.fillStyle = "#363140";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(pivotX, pivotY, 10, 0, Math.PI * 2);
+    ctx.fillStyle = "#d9b982";
+    ctx.fill();
+
+    ctx.strokeStyle = "#d9b982";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(pivotX, pivotY);
+    if (playing) {
+      ctx.lineTo(cx + 128, cy + 48);
+      ctx.lineTo(cx + 92, cy + 84);
+    } else {
+      ctx.lineTo(cx + 214, cy + 54);
+      ctx.lineTo(cx + 198, cy + 92);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Right: Editorial Typography & Now Playing Readout
+    const tx = 552;
+    ctx.fillStyle = playing ? "#fbbf24" : "#8ab4ff";
+    ctx.font = '600 18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText("DIANDIAN VINYL · 书房黑胶台", tx, 178);
+
+    // Status pill
+    ctx.fillStyle = playing ? "rgba(245, 158, 11, 0.18)" : "rgba(91, 147, 255, 0.16)";
+    ctx.beginPath();
+    ctx.roundRect(tx, 202, 168, 36, 18);
+    ctx.fill();
+    ctx.fillStyle = playing ? "#fde68a" : "#bfdbfe";
+    ctx.font = '600 17px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText(`${playing ? "● 正在播放" : "♪ 点击进入"} · ${sourceLabel}`.slice(0, 14), tx + 16, 226);
+
+    // Track title (single-line truncated cleanly)
+    ctx.fillStyle = "#f8f5ef";
+    ctx.font = '700 40px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    const shortTitle = title.length > 12 ? `${title.slice(0, 11)}…` : title;
+    ctx.fillText(shortTitle, tx, 314);
+
+    // Artist / subtitle
+    ctx.fillStyle = "rgba(226, 220, 232, 0.72)";
+    ctx.font = '500 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    const shortArtist = artist.length > 20 ? `${artist.slice(0, 19)}…` : artist;
+    ctx.fillText(shortArtist, tx, 360);
+
+    // Decorative playback bar + audio spectrum hint
+    ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+    ctx.beginPath();
+    ctx.roundRect(tx, 418, 390, 8, 4);
+    ctx.fill();
+    ctx.fillStyle = playing ? "#f59e0b" : "#5b93ff";
+    ctx.beginPath();
+    ctx.roundRect(tx, 418, playing ? 168 : 74, 8, 4);
+    ctx.fill();
+
+    // Footer hint
+    ctx.fillStyle = "rgba(206, 200, 218, 0.56)";
+    ctx.font = '500 18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText("书房精选  ·  本地音乐导入  ·  网易云歌单", tx, 492);
+
+    texture.needsUpdate = true;
+  };
+
+  paint(initial);
+  return { texture, update: paint };
 }
 
 /**
@@ -426,82 +654,159 @@ export function createLaptopPlayerTexture(
   return finalizeTexture(canvas);
 }
 
-/** High-resolution foreground TV screen preview matching the live「点点搜书」DiscoverView UI. */
-export function createTvScreenTexture(): THREE.CanvasTexture {
+export interface SmartTvScreenState {
+  active: boolean;
+  title?: string;
+  previewDataUrl?: string | null;
+}
+
+/**
+ * Dynamic Smart TV screen canvas mounted on the 3D TV mesh.
+ * Shows an obsidian Smart TV launcher in standby, or renders the live captured video frame
+ * from StudyTvService when a user leaves the TV zoomed view!
+ */
+export function createSmartTvScreenCanvas(): {
+  texture: THREE.CanvasTexture;
+  update: (state: SmartTvScreenState) => void;
+} {
   const [canvas, ctx] = makeCanvas(960, 512);
-  const bg = ctx.createLinearGradient(0, 0, 960, 512);
-  bg.addColorStop(0, "#f9fafc");
-  bg.addColorStop(1, "#eef2f8");
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 960, 512);
+  const texture = finalizeTexture(canvas, true);
+  let lastKey = "";
+  let loadedImgSrc: string | null = null;
+  let loadedImg: HTMLImageElement | null = null;
 
-  // Subtle top status pill
-  ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
-  ctx.beginPath();
-  ctx.roundRect(24, 18, 126, 26, 13);
-  ctx.fill();
-  ctx.fillStyle = "#047857";
-  ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
-  ctx.textAlign = "left";
-  ctx.fillText("● 点点搜书 · 在线", 36, 35);
+  const drawStandby = (title?: string) => {
+    const bg = ctx.createLinearGradient(0, 0, 960, 512);
+    bg.addColorStop(0, "#0f1524");
+    bg.addColorStop(0.55, "#151d30");
+    bg.addColorStop(1, "#0b101b");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 960, 512);
 
-  // Centered brand title
-  ctx.textAlign = "center";
-  ctx.fillStyle = "#1e293b";
-  ctx.font = "bold 42px -apple-system, BlinkMacSystemFont, sans-serif";
-  ctx.fillText("点点搜书", 480, 128);
-  ctx.fillStyle = "#64748b";
-  ctx.font = "16px -apple-system, BlinkMacSystemFont, sans-serif";
-  ctx.fillText("搜好书、一键下载到书架 · 点击电视进入探索", 480, 160);
+    // Subtle cinema radial aura
+    const glow = ctx.createRadialGradient(480, 180, 20, 480, 180, 420);
+    glow.addColorStop(0, "rgba(59, 118, 246, 0.28)");
+    glow.addColorStop(0.6, "rgba(245, 158, 11, 0.08)");
+    glow.addColorStop(1, "rgba(11, 16, 27, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 960, 512);
 
-  // Rounded search pill matching DiscoverView
-  ctx.fillStyle = "#ffffff";
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(210, 184, 540, 52, 26);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#94a3b8";
-  ctx.font = "16px -apple-system, BlinkMacSystemFont, sans-serif";
-  ctx.fillText("搜书名、作者、ISBN 或关键词…", 242, 216);
-
-  ctx.fillStyle = "#6b93f6";
-  ctx.beginPath();
-  ctx.roundRect(654, 192, 86, 36, 18);
-  ctx.fill();
-  ctx.textAlign = "center";
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "600 15px -apple-system, BlinkMacSystemFont, sans-serif";
-  ctx.fillText("搜索", 697, 216);
-
-  // 5 miniature recommended book cover cards matching DiscoverView home grid
-  const covers = [
-    { bg: "#2d6a4f", title: "素食者" },
-    { bg: "#e2ece9", title: "蛤蟆先生" },
-    { bg: "#f8fafc", title: "认知觉醒" },
-    { bg: "#1e2436", title: "百年孤独" },
-    { bg: "#c9353b", title: "非暴力沟通" },
-  ] as const;
-
-  covers.forEach((c, idx) => {
-    const cx = 138 + idx * 142;
-    const cy = 286;
-    ctx.fillStyle = c.bg;
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.12)";
-    ctx.lineWidth = 1.5;
+    // Top-left live pill
+    ctx.fillStyle = "rgba(59, 118, 246, 0.22)";
     ctx.beginPath();
-    ctx.roundRect(cx, cy, 118, 164, 10);
+    ctx.roundRect(34, 26, 170, 30, 15);
     ctx.fill();
-    ctx.stroke();
+    ctx.fillStyle = "#93c5fd";
+    ctx.font = "600 13px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("● SMART TV · 频道待命", 48, 46);
 
-    ctx.fillStyle = c.bg === "#f8fafc" || c.bg === "#e2ece9" ? "#1e293b" : "#f8fafc";
-    ctx.font = "bold 16px -apple-system, BlinkMacSystemFont, sans-serif";
+    // Centered brand heading
     ctx.textAlign = "center";
-    ctx.fillText(c.title, cx + 59, cy + 88);
-  });
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 40px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(title && title !== "点点客厅电视" ? title : "点点客厅电视", 480, 154);
 
-  return finalizeTexture(canvas, true);
+    ctx.fillStyle = "rgba(203, 213, 225, 0.78)";
+    ctx.font = "16px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("点击拉近大屏 · 自由看剧 / 添加专属视频频道", 480, 188);
+
+    // 5 glossy Smart TV channel cards
+    const channels = [
+      { bg: "#fb7299", label: "哔哩哔哩", tag: "视频" },
+      { bg: "#dc2626", label: "YouTube", tag: "视频" },
+      { bg: "#b91c1c", label: "央视频", tag: "直播" },
+      { bg: "#059669", label: "爱奇艺", tag: "影视" },
+      { bg: "#d97706", label: "+ 自选频道", tag: "定制" },
+    ] as const;
+
+    channels.forEach((ch, idx) => {
+      const cx = 86 + idx * 162;
+      const cy = 248;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.07)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(cx, cy, 142, 168, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = ch.bg;
+      ctx.beginPath();
+      ctx.roundRect(cx + 18, cy + 20, 44, 44, 12);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 13px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(ch.tag, cx + 40, cy + 47);
+
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "600 16px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(ch.label, cx + 18, cy + 114);
+
+      ctx.fillStyle = "rgba(148, 163, 184, 0.8)";
+      ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText("点击大屏进入", cx + 18, cy + 140);
+    });
+
+    texture.needsUpdate = true;
+  };
+
+  const drawFrame = (img: HTMLImageElement, title?: string) => {
+    ctx.fillStyle = "#080b12";
+    ctx.fillRect(0, 0, 960, 512);
+    const scale = Math.max(960 / Math.max(1, img.width), 512 / Math.max(1, img.height));
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    ctx.drawImage(img, (960 - dw) / 2, (512 - dh) / 2, dw, dh);
+
+    // Subtle bottom cinema gradient + channel badge
+    const grad = ctx.createLinearGradient(0, 400, 0, 512);
+    grad.addColorStop(0, "rgba(8, 11, 18, 0)");
+    grad.addColorStop(1, "rgba(8, 11, 18, 0.84)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 400, 960, 112);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "600 18px -apple-system, BlinkMacSystemFont, sans-serif";
+    const cleanTitle = (title || "点点客厅电视").slice(0, 36);
+    ctx.fillText(`▶  ${cleanTitle}`, 30, 480);
+    texture.needsUpdate = true;
+  };
+
+  drawStandby();
+
+  return {
+    texture,
+    update(state: SmartTvScreenState) {
+      const key = `${state.active ? 1 : 0}|${state.title ?? ""}|${state.previewDataUrl ?? ""}`;
+      if (key === lastKey) return;
+      lastKey = key;
+
+      if (!state.active || !state.previewDataUrl) {
+        drawStandby(state.active ? state.title : undefined);
+        return;
+      }
+
+      if (loadedImg && loadedImgSrc === state.previewDataUrl && loadedImg.complete) {
+        drawFrame(loadedImg, state.title);
+        return;
+      }
+
+      const nextSrc = state.previewDataUrl;
+      const img = new Image();
+      img.onload = () => {
+        loadedImg = img;
+        loadedImgSrc = nextSrc;
+        if (lastKey.endsWith(nextSrc)) {
+          drawFrame(img, state.title);
+        }
+      };
+      img.onerror = () => drawStandby(state.title);
+      img.src = nextSrc;
+    },
+  };
 }

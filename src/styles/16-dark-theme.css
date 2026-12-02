@@ -242,13 +242,35 @@
   background: radial-gradient(circle at 50% 25%, #1a2130 0%, #111620 100%);
 }
 
-:root[data-theme="dark"] .browser-url-input {
+:root[data-theme="dark"] .browser-omnibox {
   background: #1c2434;
-  color: #e8eef8;
+  border-color: rgba(203, 219, 245, 0.08);
 }
 
-:root[data-theme="dark"] .browser-url-input:focus {
+:root[data-theme="dark"] .browser-omnibox:focus-within,
+:root[data-theme="dark"] .browser-omnibox.is-menu-open {
   background: #151b27;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px rgba(91, 147, 255, 0.18);
+}
+
+:root[data-theme="dark"] .browser-engine-btn {
+  color: #b4c2d8;
+}
+
+:root[data-theme="dark"] .browser-engine-btn:hover,
+:root[data-theme="dark"] .browser-engine-btn.is-open {
+  background: rgba(91, 147, 255, 0.18);
+  color: #eef4ff;
+}
+
+:root[data-theme="dark"] .browser-omnibox-divider {
+  background: rgba(203, 219, 245, 0.14);
+}
+
+:root[data-theme="dark"] .browser-url-input {
+  background: transparent;
+  color: #e8eef8;
 }
 
 :root[data-theme="dark"] .browser-account-select {

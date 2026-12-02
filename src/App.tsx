@@ -12,7 +12,7 @@ import type {
 import { BrowserPane } from "./components/BrowserPane";
 import { CookieImportModal } from "./components/CookieImportModal";
 import { DiscoverView, WEREAD_SHELF_URL } from "./components/DiscoverView";
-import { DownloadedBooksView } from "./components/DownloadedBooksView";
+import { BookshopLibraryView } from "./components/library3d/BookshopLibraryView";
 import { useDownloadedBooks } from "./hooks/useDownloadedBooks";
 import { useAppTheme } from "./hooks/useAppTheme";
 import { useBrowserNavigation } from "./hooks/useBrowserNavigation";
@@ -38,6 +38,7 @@ import { WeReadQrModal } from "./components/WeReadQrModal";
 import { PullCordLamp } from "./components/ui/pull-cord-lamp";
 import { SurfRail, type SurfRailNavItem } from "./components/SurfRail";
 import { StudyDesktop } from "./components/desktop/StudyDesktop";
+import { StudyMusicProvider } from "./components/desktop/StudyMusicContext";
 import {
   buildCapturedPaneCanvas,
   buildFallbackPaneCanvas,
@@ -64,6 +65,7 @@ import { formatUserError } from "./utils/formatError";
 
 export const App: React.FC = () => {
   const [activeTab, setWorkspaceTab] = useState<StudioTab>("discover");
+  const [discoverSearchRequest, setDiscoverSearchRequest] = useState<{ query: string; seq: number } | null>(null);
   const [readerTabs, setReaderTabs] = useState<Array<DownloadedBookFile & { title?: string }>>([]);
   const [readerTarget, setReaderTarget] = useState<{ file: DownloadedBookFile; cfi?: string } | null>(null);
   const reading = readerTarget !== null;
@@ -314,6 +316,12 @@ export const App: React.FC = () => {
           dockRect,
           isDark: theme === "dark",
         };
+        setVeiledPanes((prev) => {
+          if (!prev[id]) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
         setGenieFlights((prev) => [...prev.filter((f) => f.paneId !== id), flight]);
         minimizePane(id);
       } finally {
@@ -1215,8 +1223,84 @@ export const App: React.FC = () => {
     }
   }, [aiOpen, getDockTargetRect, paneOpen, paneOrder, panePixelWidths, peekDock, reading, theme]);
 
+  const preRoomLayoutRef = useRef<{
+    workspace: boolean;
+    browser: boolean;
+    ai: boolean;
+    readerTarget: { file: DownloadedBookFile; cfi?: string } | null;
+  } | null>(null);
+  const [studyFocusRequest, setStudyFocusRequest] = useState<{ view: "laptop"; seq: number } | null>(null);
+
+  const handleOpenStudyTurntable = useCallback(() => {
+    if (!isDesktopMode) {
+      preRoomLayoutRef.current = {
+        workspace: paneOpen.workspace,
+        browser: paneOpen.browser,
+        ai: paneOpen.ai,
+        readerTarget,
+      };
+      void window.diandian.browser.hideOmniboxSuggestions().catch(() => undefined);
+      setReaderTarget(null);
+      setWorkspaceOpen(false);
+      setBrowserOpen(false);
+      setAiOpen(false);
+    }
+    setStudyFocusRequest((prev) => ({ view: "laptop", seq: (prev?.seq ?? 0) + 1 }));
+  }, [
+    isDesktopMode,
+    paneOpen.ai,
+    paneOpen.browser,
+    paneOpen.workspace,
+    readerTarget,
+    setAiOpen,
+    setBrowserOpen,
+    setWorkspaceOpen,
+  ]);
+
+  const handleToggleStudyRoom = useCallback(() => {
+    if (isDesktopMode) {
+      const saved = preRoomLayoutRef.current;
+      preRoomLayoutRef.current = null;
+      if (saved?.readerTarget) {
+        setReaderTarget(saved.readerTarget);
+        setAiOpen(saved.ai);
+        return;
+      }
+      if (saved && (saved.workspace || saved.browser || saved.ai)) {
+        setWorkspaceOpen(saved.workspace);
+        setBrowserOpen(saved.browser);
+        setAiOpen(saved.ai);
+        return;
+      }
+      openPaneWithGenie("workspace");
+      return;
+    }
+    preRoomLayoutRef.current = {
+      workspace: paneOpen.workspace,
+      browser: paneOpen.browser,
+      ai: paneOpen.ai,
+      readerTarget,
+    };
+    void window.diandian.browser.hideOmniboxSuggestions().catch(() => undefined);
+    setStudyFocusRequest(null);
+    setReaderTarget(null);
+    setWorkspaceOpen(false);
+    setBrowserOpen(false);
+    setAiOpen(false);
+  }, [
+    isDesktopMode,
+    openPaneWithGenie,
+    paneOpen.ai,
+    paneOpen.browser,
+    paneOpen.workspace,
+    readerTarget,
+    setAiOpen,
+    setBrowserOpen,
+    setWorkspaceOpen,
+  ]);
+
   // Keyboard shortcuts: Cmd/Ctrl + \ toggles browser, Cmd/Ctrl + B toggles left rail,
-  // Cmd/Ctrl + Shift + B toggles workspace, Cmd/Ctrl + L toggles AI pane.
+  // Cmd/Ctrl + Shift + B toggles workspace, Cmd/Ctrl + Shift + H toggles 3D Study Room, Cmd/Ctrl + L toggles AI pane.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
@@ -1234,6 +1318,9 @@ export const App: React.FC = () => {
           return;
         }
         togglePaneWithGenie("workspace");
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "h") {
+        e.preventDefault();
+        handleToggleStudyRoom();
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setRailOpen((v) => !v);
@@ -1244,7 +1331,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [minimizeReaderWithGenie, openPaneWithGenie, reading, setRailOpen, togglePaneWithGenie]);
+  }, [handleToggleStudyRoom, minimizeReaderWithGenie, openPaneWithGenie, reading, setRailOpen, togglePaneWithGenie]);
 
   const handleDockTogglePane = useCallback(
     (id: ModulePaneId) => {
@@ -1561,6 +1648,12 @@ export const App: React.FC = () => {
   ].join("|");
 
   return (
+    <StudyMusicProvider
+      theme={theme}
+      inStudyRoom={isDesktopMode}
+      onOpenStudyTurntable={handleOpenStudyTurntable}
+      onNotify={notify}
+    >
     <div className="app-shell">
       {/* 1. Far-Left Resizable Frosted Cloud-Blue Surf Sidebar (full-height, unchanged style) */}
       {railOpen && (
@@ -1597,6 +1690,7 @@ export const App: React.FC = () => {
             onNewBrowserTab={() => void handleOpenBrowserUrl(undefined, true)}
             onOpenQuickSite={(site) => void handleOpenQuickSite(site)}
             petVisible={petVisible}
+            inStudyRoom={isDesktopMode}
             onTogglePet={() => void window.diandian.pet.toggle()}
             onOpenModelSettings={() => setSettingsOpen(true)}
           />
@@ -1608,7 +1702,10 @@ export const App: React.FC = () => {
             <StudyDesktop
               theme={theme}
               railOpen={railOpen}
+              dockVisible={dockVisible}
               genieActive={genieFlights.length > 0}
+              focusRequest={studyFocusRequest}
+              onConsumeFocusRequest={() => setStudyFocusRequest(null)}
               books={books}
               downloadFiles={downloadFiles ?? []}
               drafts={drafts}
@@ -1748,18 +1845,36 @@ export const App: React.FC = () => {
                     setActiveTab("router");
                   }}
                   onRequestWeReadAuth={requestWeReadAuth}
+                  externalSearchRequest={discoverSearchRequest}
                   onNotify={notify}
                 />
               </div>
 
               {activeTab === "library" && (
-                <DownloadedBooksView
+                <BookshopLibraryView
+                  theme={theme}
+                  books={books}
                   onRead={readLocalBook}
+                  onOpenNotesBook={(bookId) => {
+                    setSelectedBookId(bookId);
+                    setLibraryMode("shelf");
+                    setActiveTab("notes");
+                  }}
+                  onAskBook={(title, author) => {
+                    setPendingPrompt({
+                      text: `我想聊聊《${title}》${author ? `（${author}）` : ""}，请结合我本地的阅读笔记或这本书的核心脉络，给我一个值得深入思考的切入点。`,
+                    });
+                    setAiOpen(true);
+                  }}
                   files={downloadFiles ?? []}
                   loading={downloadsLoading}
                   error={downloadError}
                   onRefresh={refreshDownloads}
                   onDiscover={() => setActiveTab("discover")}
+                  onSearchInDiscover={(q) => {
+                    setDiscoverSearchRequest((prev) => ({ query: q, seq: (prev?.seq ?? 0) + 1 }));
+                    setActiveTab("discover");
+                  }}
                   onOpenHistoryImport={() => setHistoryImportOpen(true)}
                   imports={weReadImports}
                   onImport={importDownloadedToWeRead}
@@ -1979,6 +2094,7 @@ export const App: React.FC = () => {
       {/* Auto-Hide Floating macOS Icon Dock (hidden by default everywhere, rises on bottom hover) */}
       <WorkspaceDock
         visible={dockVisible}
+        inStudyRoom={isDesktopMode}
         railOpen={railOpen}
         paneOrder={paneOrder}
         paneOpen={paneOpen}
@@ -1995,6 +2111,7 @@ export const App: React.FC = () => {
         onDockMouseEnter={handleDockHotzoneEnter}
         onDockMouseLeave={handleDockMouseLeave}
         onDockDragStateChange={setDockIconDragging}
+        onToggleStudyRoom={handleToggleStudyRoom}
         onToggleRail={() => setRailOpen((v) => !v)}
         onTogglePane={handleDockTogglePane}
         onReorderPane={reorderPaneSmooth}
@@ -2048,5 +2165,6 @@ export const App: React.FC = () => {
 
       {toastStack}
     </div>
+    </StudyMusicProvider>
   );
 };

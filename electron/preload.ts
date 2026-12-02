@@ -3,7 +3,7 @@ import type { ReaderTranslationInput, ReaderTranslationSettingsInput } from "../
 import type { DownloadCoverHint, ReaderAnnotationInput } from "../src/types/desktop";
 import type {
   AgentEvent, AppMenuActionEvent, AppQuickActionEvent, BrowserStateSnapshot, CarouselDeckPayload, ConceptVisualPayload,
-  ConnectionsChangedEvent, DesktopBridgeApi, MonthlyPosterPayload, PetQuickQuoteEvent, PetWindowState, ReadingCardPayload, WeReadQrEvent,
+  ConnectionsChangedEvent, DesktopBridgeApi, DockContextMenuItem, MonthlyPosterPayload, OmniboxSuggestionItem, PetQuickQuoteEvent, PetWindowState, ReadingCardPayload, StudyTvBounds, StudyTvStateSnapshot, WeReadQrEvent,
 } from "../src/types/desktop";
 
 const desktopApi = {
@@ -17,6 +17,7 @@ const desktopApi = {
     }) => ipcRenderer.invoke("app:capture-pane", input),
     getLocalWeather: (input?: { city?: string; forceRefresh?: boolean }) =>
       ipcRenderer.invoke("app:get-local-weather", input),
+    showDockMenu: (input) => ipcRenderer.invoke("app:show-dock-menu", input),
     onThemeChanged: (callback: (payload: { theme: "light" | "dark" }) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: { theme: "light" | "dark" }) => callback(payload);
       ipcRenderer.on("app:theme-changed", listener);
@@ -87,6 +88,20 @@ const desktopApi = {
     setVisible: (visible: boolean) => ipcRenderer.invoke("browser:set-visible", visible),
     setSuppressed: (suppressed: boolean) => ipcRenderer.send("browser:set-suppressed", suppressed),
     showMoreMenu: (pos: { x: number; y: number }) => ipcRenderer.invoke("browser:show-more-menu", pos),
+    pickSearchEngine: (input: { x: number; y: number; currentId: string }) =>
+      ipcRenderer.invoke("browser:pick-search-engine", input),
+    setSearchEngine: (engineId: string) => ipcRenderer.invoke("browser:set-search-engine", engineId),
+    getSuggestions: (input: { query: string; engineId?: string }) =>
+      ipcRenderer.invoke("browser:get-suggestions", input),
+    showOmniboxSuggestions: (input: {
+      x: number;
+      y: number;
+      width: number;
+      query: string;
+      items: OmniboxSuggestionItem[];
+      activeIndex: number;
+    }) => ipcRenderer.invoke("browser:show-omnibox-suggestions", input),
+    hideOmniboxSuggestions: () => ipcRenderer.invoke("browser:hide-omnibox-suggestions"),
     pickCookieFile: () => ipcRenderer.invoke("browser:pick-cookie-file"),
     parseCookieText: (rawText: string) => ipcRenderer.invoke("browser:parse-cookie-text", rawText),
     applyCookieImport: (input: { importToken: string; selectedDomains: string[] }) =>
@@ -107,14 +122,44 @@ const desktopApi = {
     },
   },
   browserMenu: {
+    getData: () => ipcRenderer.invoke("browser-menu:get-data"),
     zoom: (action: "in" | "out" | "reset") => ipcRenderer.invoke("browser-menu:zoom", action),
     runAction: (action: "copy-url" | "open-external" | "import-cookie" | "open-downloads" | "open-settings") =>
       ipcRenderer.invoke("browser-menu:action", action),
+    selectEngine: (engineId: string) => ipcRenderer.invoke("browser-menu:select-engine", engineId),
+    pickSuggestion: (url: string) => ipcRenderer.invoke("browser-menu:pick-suggestion", url),
+    pickDockAction: (actionId: string) => ipcRenderer.invoke("browser-menu:pick-dock-action", actionId),
     close: () => ipcRenderer.invoke("browser-menu:close"),
-    onData: (callback: (data: { url?: string; zoomPercent?: number; theme?: "light" | "dark" }) => void) => {
+    onData: (
+      callback: (data: {
+        mode?: "more" | "search-engine" | "omnibox-suggest" | "dock-context";
+        openSeq?: number;
+        url?: string;
+        zoomPercent?: number;
+        currentEngineId?: string;
+        query?: string;
+        items?: OmniboxSuggestionItem[];
+        dockItems?: DockContextMenuItem[];
+        caretOffsetX?: number;
+        activeIndex?: number;
+        theme?: "light" | "dark";
+      }) => void,
+    ) => {
       const listener = (
         _event: Electron.IpcRendererEvent,
-        data: { url?: string; zoomPercent?: number; theme?: "light" | "dark" },
+        data: {
+          mode?: "more" | "search-engine" | "omnibox-suggest" | "dock-context";
+          openSeq?: number;
+          url?: string;
+          zoomPercent?: number;
+          currentEngineId?: string;
+          query?: string;
+          items?: OmniboxSuggestionItem[];
+          dockItems?: DockContextMenuItem[];
+          caretOffsetX?: number;
+          activeIndex?: number;
+          theme?: "light" | "dark";
+        },
       ) => callback(data);
       ipcRenderer.on("browser-menu:data", listener);
       return () => {
@@ -122,11 +167,17 @@ const desktopApi = {
       };
     },
     onMainAction: (
-      callback: (action: { kind: "import-cookie" | "open-settings" | "notified"; message?: string }) => void,
+      callback: (action: {
+        kind: "import-cookie" | "open-settings" | "notified" | "suggestion-picked";
+        message?: string;
+      }) => void,
     ) => {
       const listener = (
         _event: Electron.IpcRendererEvent,
-        action: { kind: "import-cookie" | "open-settings" | "notified"; message?: string },
+        action: {
+          kind: "import-cookie" | "open-settings" | "notified" | "suggestion-picked";
+          message?: string;
+        },
       ) => callback(action);
       ipcRenderer.on("browser-menu:main-action", listener);
       return () => {
@@ -198,6 +249,7 @@ const desktopApi = {
     applyMetadata: (bookId: string, lookupId: string, index: number) =>
       ipcRenderer.invoke("library:apply-metadata", bookId, lookupId, index),
     getBookCover: (bookId: string) => ipcRenderer.invoke("library:get-book-cover", bookId),
+    getCoverByUrl: (coverUrl: string) => ipcRenderer.invoke("library:get-cover-by-url", coverUrl),
     listWeReadNotebooks: () => ipcRenderer.invoke("library:weread-list-notebooks"),
     syncWeReadBooks: (books: unknown[]) => ipcRenderer.invoke("library:weread-sync-books", books),
     randomRecall: (excludeId?: string) => ipcRenderer.invoke("library:random-recall", excludeId),
@@ -337,6 +389,67 @@ const desktopApi = {
       ipcRenderer.on("pet:quick-quote", listener);
       return () => {
         ipcRenderer.removeListener("pet:quick-quote", listener);
+      };
+    },
+  },
+  music: {
+    getLibrary: () => ipcRenderer.invoke("music:get-library"),
+    importLocal: (mode: "files" | "directory") => ipcRenderer.invoke("music:import-local", mode),
+    removeLocalTrack: (trackId: string) => ipcRenderer.invoke("music:remove-local-track", trackId),
+    clearLocalTracks: () => ipcRenderer.invoke("music:clear-local-tracks"),
+    getLocalLyrics: (trackId: string) => ipcRenderer.invoke("music:get-local-lyrics", trackId),
+    startNeteaseQr: () => ipcRenderer.invoke("music:netease-qr-start"),
+    pollNeteaseQr: (unikey: string) => ipcRenderer.invoke("music:netease-qr-poll", unikey),
+    refreshNeteaseAccount: () => ipcRenderer.invoke("music:netease-refresh-account"),
+    logoutNetease: () => ipcRenderer.invoke("music:netease-logout"),
+    getNeteaseUserPlaylists: () => ipcRenderer.invoke("music:netease-user-playlists"),
+    getNeteasePlaylistDetail: (input: { idOrUrl: string; pin?: boolean }) =>
+      ipcRenderer.invoke("music:netease-playlist-detail", input),
+    removePinnedNeteasePlaylist: (playlistId: string) =>
+      ipcRenderer.invoke("music:netease-remove-pinned", playlistId),
+    searchNeteaseSongs: (query: string) => ipcRenderer.invoke("music:netease-search", query),
+    getNeteaseSongUrl: (songId: number) => ipcRenderer.invoke("music:netease-song-url", songId),
+    getNeteaseSongLyric: (songId: number) => ipcRenderer.invoke("music:netease-song-lyric", songId),
+    syncFloatingState: (payload) => ipcRenderer.invoke("music:floating-sync", payload),
+    getFloatingState: () => ipcRenderer.invoke("music:floating-get-state"),
+    sendFloatingAction: (action) => ipcRenderer.invoke("music:floating-action", action),
+    floatingDragStart: () => ipcRenderer.send("music:floating-drag-start"),
+    floatingDragMove: () => ipcRenderer.send("music:floating-drag-move"),
+    floatingDragEnd: () => ipcRenderer.send("music:floating-drag-end"),
+    onFloatingState: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: Parameters<typeof callback>[0]) =>
+        callback(payload);
+      ipcRenderer.on("music:floating-state", listener);
+      return () => {
+        ipcRenderer.removeListener("music:floating-state", listener);
+      };
+    },
+    onFloatingAction: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, action: Parameters<typeof callback>[0]) =>
+        callback(action);
+      ipcRenderer.on("music:floating-action", listener);
+      return () => {
+        ipcRenderer.removeListener("music:floating-action", listener);
+      };
+    },
+  },
+  tv: {
+    getState: () => ipcRenderer.invoke("tv:get-state"),
+    openUrl: (url: string) => ipcRenderer.invoke("tv:open-url", url),
+    setBounds: (bounds: StudyTvBounds) => ipcRenderer.send("tv:set-bounds", bounds),
+    navigate: (action: "back" | "forward" | "reload" | "stop") => ipcRenderer.invoke("tv:navigate", action),
+    setMuted: (muted: boolean) => ipcRenderer.invoke("tv:set-muted", muted),
+    setBackgroundPlay: (enabled: boolean) => ipcRenderer.invoke("tv:set-background-play", enabled),
+    powerOff: () => ipcRenderer.invoke("tv:power-off"),
+    addChannel: (input: { name?: string; url: string; subtitle?: string }) =>
+      ipcRenderer.invoke("tv:add-channel", input),
+    removeChannel: (id: string) => ipcRenderer.invoke("tv:remove-channel", id),
+    onStateChanged: (callback: (snapshot: StudyTvStateSnapshot) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, snapshot: StudyTvStateSnapshot) =>
+        callback(snapshot);
+      ipcRenderer.on("tv:state", listener);
+      return () => {
+        ipcRenderer.removeListener("tv:state", listener);
       };
     },
   },

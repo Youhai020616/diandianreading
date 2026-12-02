@@ -16,9 +16,8 @@ import {
   resolveSoundKind,
   SOUND_KIND_LABELS,
   SOUND_MODE_OPTIONS,
-  StudyAmbientAudioEngine,
-  type StudySoundMode,
 } from "./studyAmbientAudio";
+import { useStudyMusic } from "./StudyMusicContext";
 import { StudyBookcaseDrawer } from "./StudyBookcaseDrawer";
 import { StudyRoamingDog } from "./StudyRoamingDog";
 import {
@@ -38,6 +37,7 @@ import {
   type StudyAtmosphereOverride,
 } from "./studyWeather";
 import { StudyWindowSkyCanvas } from "./StudyWindowSkyCanvas";
+import { StudyRoomArrivalBanner, StudyRoomMapLoader } from "./StudyRoomMapTransition";
 
 const LazyNeonDioramaDesktop = React.lazy(() =>
   import("./NeonDioramaDesktop").then((mod) => ({ default: mod.NeonDioramaDesktop })),
@@ -46,7 +46,10 @@ const LazyNeonDioramaDesktop = React.lazy(() =>
 interface StudyDesktopProps {
   theme: "light" | "dark";
   railOpen: boolean;
+  dockVisible?: boolean;
   genieActive?: boolean;
+  focusRequest?: { view: "laptop"; seq: number } | null;
+  onConsumeFocusRequest?: () => void;
   books: BookRecord[];
   downloadFiles: DownloadedBookFile[];
   drafts: DraftRecord[];
@@ -84,37 +87,6 @@ interface StudyDesktopProps {
 const WEATHER_OVERRIDE_KEY = "diandian.studyWeatherOverride.v2";
 const WEATHER_CITY_KEY = "diandian.studyWeatherCity.v1";
 const DESK_LAMP_KEY = "diandian.studyDeskLamp.v1";
-const SOUND_MODE_KEY = "diandian.studySoundMode.v1";
-const SOUND_VOLUME_KEY = "diandian.studySoundVolume.v1";
-
-function loadSavedSoundMode(): StudySoundMode {
-  try {
-    const raw = window.localStorage.getItem(SOUND_MODE_KEY);
-    if (
-      raw === "auto" ||
-      raw === "rain" ||
-      raw === "storm" ||
-      raw === "breeze" ||
-      raw === "night" ||
-      raw === "fireplace"
-    ) {
-      return raw;
-    }
-  } catch {
-    // Ignore
-  }
-  return "auto";
-}
-
-function loadSavedSoundVolume(): number {
-  try {
-    const raw = Number(window.localStorage.getItem(SOUND_VOLUME_KEY));
-    if (Number.isFinite(raw) && raw >= 0.05 && raw <= 1) return raw;
-  } catch {
-    // Ignore
-  }
-  return 0.48;
-}
 
 function loadSavedOverride(): StudyAtmosphereOverride {
   try {
@@ -233,10 +205,18 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
   const studyLampRef = useRef<HTMLDivElement | null>(null);
   const weatherPopRef = useRef<HTMLDivElement | null>(null);
   const soundBarRef = useRef<HTMLDivElement | null>(null);
-  const audioEngineRef = useRef<StudyAmbientAudioEngine | null>(null);
   const summonSeqRef = useRef(1);
   const rippleTimerRef = useRef<number | null>(null);
   const puffTimerRef = useRef<number | null>(null);
+
+  const {
+    soundOpen: windowSoundOpen,
+    setSoundOpen: setWindowSoundOpen,
+    soundMode,
+    setSoundMode,
+    soundVolume,
+    setSoundVolume,
+  } = useStudyMusic();
 
   const roomTheme = useMemo(() => getStudyRoomTheme(roomThemeId), [roomThemeId]);
   const lastStageBoxRef = useRef<{ width: number; height: number; left: number; top: number } | null>(null);
@@ -246,10 +226,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
   const [liveWeather, setLiveWeather] = useState<LocalWeatherSnapshot | null>(null);
   const [loadingWeather, setLoadingWeather] = useState(false);
   const [weatherPopOpen, setWeatherPopOpen] = useState(false);
-  const [windowSoundOpen, setWindowSoundOpen] = useState(false);
   const [soundPickerOpen, setSoundPickerOpen] = useState(false);
-  const [soundMode, setSoundMode] = useState<StudySoundMode>(loadSavedSoundMode);
-  const [soundVolume, setSoundVolume] = useState<number>(loadSavedSoundVolume);
   const [deskLampOn, setDeskLampOn] = useState<boolean>(() => loadSavedDeskLamp(theme));
   const [bookcaseOpen, setBookcaseOpen] = useState(false);
   const [coffeePuff, setCoffeePuff] = useState(false);
@@ -407,35 +384,6 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
   );
   const activeSoundLabel = SOUND_KIND_LABELS[activeSoundKind];
 
-  // Keep procedural ambient audio smoothly synced with window open state, weather & volume
-  useEffect(() => {
-    if (!audioEngineRef.current) {
-      audioEngineRef.current = new StudyAmbientAudioEngine();
-    }
-    const engine = audioEngineRef.current;
-    if (windowSoundOpen) {
-      engine.start(activeSoundKind, soundVolume);
-    } else {
-      engine.stop();
-    }
-  }, [windowSoundOpen, activeSoundKind, soundVolume]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(SOUND_MODE_KEY, soundMode);
-    } catch {
-      // Ignore
-    }
-  }, [soundMode]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(SOUND_VOLUME_KEY, soundVolume.toFixed(2));
-    } catch {
-      // Ignore
-    }
-  }, [soundVolume]);
-
   useEffect(() => {
     if (!soundPickerOpen) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -446,14 +394,6 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [soundPickerOpen]);
-
-  useEffect(
-    () => () => {
-      audioEngineRef.current?.dispose();
-      audioEngineRef.current = null;
-    },
-    [],
-  );
 
   const handleToggleWindowSound = () => {
     setWindowSoundOpen((prev) => {
@@ -943,6 +883,14 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         />
       </div>
 
+      {/* Non-blocking RPG Area Arrival Banner on entering Nordic Illustrated Study Room */}
+      <StudyRoomArrivalBanner
+        visible={true}
+        theme={theme}
+        destination="overview"
+        bookCount={uniqueBookCount}
+      />
+
       {/* Layer 5: Interactive Full-Size 60fps 3D Oak Bookcase Focus Drawer */}
       <StudyBookcaseDrawer
         open={bookcaseOpen}
@@ -987,12 +935,25 @@ export const StudyDesktop: React.FC<StudyDesktopProps> = (props) => {
   }, [roomThemeId]);
 
   if (roomThemeId === "neon-diorama") {
+    const fallbackBookCount = Math.max(props.books.length, props.downloadFiles.length);
+    const fallbackRecentTitle =
+      props.downloadFiles[0]?.fileName.replace(/\.(epub|pdf|mobi|azw3|txt)$/i, "").trim() ||
+      props.books[0]?.title?.trim() ||
+      undefined;
     return (
       <Suspense
         fallback={
           <div className="neon-diorama-loading" aria-busy="true">
-            <div className="neon-diorama-spotlight" aria-hidden="true" />
-            <span>正在点亮 3D 霓虹微缩书房…</span>
+            <StudyRoomMapLoader
+              theme={props.theme}
+              progress={12}
+              stageText="正在推开书房木门…"
+              destination={props.focusRequest?.view === "laptop" ? "laptop" : "overview"}
+              bookCount={fallbackBookCount}
+              draftCount={props.drafts.length}
+              notebookCount={props.notebooks.length}
+              recentBookTitle={fallbackRecentTitle}
+            />
           </div>
         }
       >

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { clipboard, dialog, shell } from "electron";
 import { type BrowserBounds } from "../browser/browserService";
+import { type OmniboxSuggestionItem } from "../browser/searchEngines";
 import { filterCookiesByDomains, parseCookieInput } from "../browser/cookieCodec";
 import {
   extractLocalBrowserCookies,
@@ -79,6 +80,94 @@ export function registerBrowserIpc(): void {
       theme: state.currentAppTheme,
     });
     return { opened: true };
+  });
+
+  ipc.handle(
+    "browser:pick-search-engine",
+    async (_win, input: { x?: number; y?: number; currentId?: string }) => {
+      if (!state.browserMenuController) throw new Error("Browser menu unavailable");
+      const x = typeof input?.x === "number" && Number.isFinite(input.x) ? input.x : 180;
+      const y = typeof input?.y === "number" && Number.isFinite(input.y) ? input.y : 38;
+      const currentEngineId = typeof input?.currentId === "string" ? input.currentId.trim().slice(0, 32) : "bing";
+      return state.browserMenuController.openSearchEnginePicker(x, y, {
+        currentEngineId,
+        theme: state.currentAppTheme,
+      });
+    },
+  );
+
+  ipc.handle("browser:set-search-engine", (_win, engineId: string) => {
+    if (!state.browserService) throw new Error("Browser service unavailable");
+    return state.browserService.setSearchEngineId(String(engineId ?? ""));
+  });
+
+  ipc.handle(
+    "browser:get-suggestions",
+    async (_win, input: { query?: string; engineId?: string }) => {
+      if (!state.browserService) return [] as OmniboxSuggestionItem[];
+      return state.browserService.getOmniboxSuggestions(
+        String(input?.query ?? ""),
+        typeof input?.engineId === "string" ? input.engineId : undefined,
+      );
+    },
+  );
+
+  ipc.handle(
+    "browser:show-omnibox-suggestions",
+    async (
+      _win,
+      input: {
+        x?: number;
+        y?: number;
+        width?: number;
+        query?: string;
+        items?: OmniboxSuggestionItem[];
+        activeIndex?: number;
+      },
+    ) => {
+      if (!state.browserMenuController) return { shown: false };
+      const x = typeof input?.x === "number" && Number.isFinite(input.x) ? input.x : 180;
+      const y = typeof input?.y === "number" && Number.isFinite(input.y) ? input.y : 38;
+      const width = typeof input?.width === "number" && Number.isFinite(input.width) ? input.width : 360;
+      const items = Array.isArray(input?.items) ? input.items.slice(0, 8) : [];
+      const activeIndex = typeof input?.activeIndex === "number" ? input.activeIndex : -1;
+      await state.browserMenuController.showOmniboxSuggestions(x, y, width, {
+        query: String(input?.query ?? "").slice(0, 120),
+        items,
+        activeIndex,
+        theme: state.currentAppTheme,
+      });
+      return { shown: items.length > 0 };
+    },
+  );
+
+  ipc.handle("browser:hide-omnibox-suggestions", () => {
+    state.browserMenuController?.hideOmniboxSuggestions();
+    return { hidden: true };
+  });
+
+  ipc.handle("browser-menu:get-data", () => {
+    return state.browserMenuController?.getLatestData() ?? null;
+  });
+
+  ipc.handle("browser-menu:select-engine", (_win, engineId: string) => {
+    state.browserMenuController?.completeSearchEngineSelection(String(engineId ?? ""));
+    return { selected: true };
+  });
+
+  ipc.handle("browser-menu:pick-dock-action", (_win, actionId: string) => {
+    state.browserMenuController?.completeDockAction(String(actionId ?? ""));
+    return { ok: true };
+  });
+
+  ipc.handle("browser-menu:pick-suggestion", async (_win, url: string) => {
+    state.browserMenuController?.hide();
+    if (!state.browserService) return { ok: false };
+    const cleanUrl = String(url ?? "").trim();
+    if (!cleanUrl) return { ok: false };
+    await state.browserService.openUrl(cleanUrl, { newTab: false });
+    state.browserMenuController?.dispatchToMain({ kind: "suggestion-picked", message: cleanUrl });
+    return { ok: true };
   });
 
   ipc.handle("browser-menu:zoom", (_win, action: "in" | "out" | "reset") => {

@@ -2,16 +2,30 @@ import * as THREE from "three";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
-  createBackdropSpotlightTexture,
+  createDynamicBackdropTexture,
   createMonitorScreenTexture,
   createOrbGlowSpriteTexture,
   createPhotoFrameTextures,
-  createTvScreenTexture,
+  createSmartTvScreenCanvas,
+  createVinylLaptopScreenCanvas,
   type DioramaPhotoFramesConfig,
+  type SmartTvScreenState,
+  type VinylLaptopScreenState,
 } from "./neonDioramaTextures";
 import { renderPinboardToCanvas, type PinboardItem } from "./pinboardModel";
+import {
+  clampTargetToRoomBounds,
+  clampZoomScale,
+  computeFocusZoomStep,
+  computeNextOverviewTarget,
+  computeWheelZoomFactor,
+  DIORAMA_DEFAULT_ZOOM_SCALE,
+  zoomScaleToPercent,
+  type RoomPanBounds,
+} from "./dioramaZoomMath";
+import { DioramaDogController, type DogScreenAnchor } from "./dioramaDogController";
 
-export type { DioramaPhotoFramesConfig };
+export type { DioramaPhotoFramesConfig, DogScreenAnchor };
 
 export type DioramaMusicTrackId = "music1" | "music2" | "music3" | "music4" | "music5";
 
@@ -76,6 +90,7 @@ export type DioramaHotspotId =
   | "themeSwitch"
   | "ai"
   | "tv"
+  | "dog"
   | DioramaMusicTrackId;
 
 export type DioramaCameraView =
@@ -126,11 +141,17 @@ export interface NeonDioramaCallbacks {
   onHoverChange?: (hover: DioramaHoverInfo | null) => void;
   onHotspotClick?: (id: DioramaHotspotId) => void;
   onCameraViewChange?: (view: DioramaCameraView) => void;
+  onZoomChange?: (zoomPercent: number) => void;
   onMusicTrackChange?: (track: DioramaMusicTrackInfo | null) => void;
   onMonitorScreenRect?: (rect: MonitorScreenRect | null) => void;
+  onLaptopScreenRect?: (rect: MonitorScreenRect | null) => void;
   onTvScreenRect?: (rect: MonitorScreenRect | null) => void;
   onPinboardScreenRect?: (rect: MonitorScreenRect | null) => void;
+  onDogScreenAnchor?: (anchor: DogScreenAnchor | null) => void;
+  onDogPetted?: () => void;
+  onDogSummoned?: () => void;
   onLoadStateChange?: (state: DioramaLoadState, errorMessage?: string) => void;
+  onLoadProgress?: (progress: number, stageText: string) => void;
 }
 
 export interface NeonDioramaContentSnapshot {
@@ -152,9 +173,9 @@ const HOTSPOT_META: Record<
     focusedSub: "点桌面外空白处或按 Esc 返回书房全景",
   },
   laptop: {
-    label: "书房音乐笔记本",
-    sub: "点击拉近到笔记本前点歌播放",
-    focusedSub: "直接点击屏幕上的歌曲卡片即可播放 / 暂停",
+    label: "点点书房 · 黑胶音乐台",
+    sub: "点击拉近打开黑胶唱机（本地音乐 / 网易云 / 白噪音混音）",
+    focusedSub: "点屏幕外空白处或按 Esc 返回书房全景",
   },
   music1: { label: "Autumn Leaves - Guitar Version", sub: "Manuel Granada · 点击播放 / 暂停" },
   music2: { label: "Christmas Lights", sub: "Zach Seabaugh · 点击播放 / 暂停" },
@@ -174,9 +195,13 @@ const HOTSPOT_META: Record<
     focusedSub: "再次点击打开「问点点」AI",
   },
   tv: {
-    label: "书房大屏 · 点点搜书",
-    sub: "点击拉近到大屏直接使用「点点搜书」",
+    label: "客厅大屏 · 点点智能电视",
+    sub: "点击拉近大屏 · 看视频频道 / 自选视频网址",
     focusedSub: "点电视外空白处或按 Esc 返回书房全景",
+  },
+  dog: {
+    label: "伴读小金毛 · 可乐",
+    sub: "点击摸摸头 · 点击书房空地板招呼它跑过来",
   },
 };
 
@@ -311,37 +336,78 @@ function createOfflineDracoLoader(): DRACOLoader {
   return draco;
 }
 
-async function loadGlbAsset(loader: GLTFLoader, fileName: string): Promise<GLTF> {
-  const url = resolvePublicAsset(`${ASSET_BASE}${fileName}`);
-  const buffer = await loadLocalResource(url, "arraybuffer");
-  return new Promise<GLTF>((resolve, reject) => {
-    loader.parse(buffer, "", resolve, reject);
-  });
+// Session-persistent decoded asset cache so returning to the 3D Study Room skips Draco WASM & WebP re-decoding (<80ms!)
+const cachedGlbPromises = new Map<string, Promise<GLTF>>();
+const cachedWebpImages = new Map<string, Promise<HTMLImageElement>>();
+const cachedRoomPosterByTheme: { day?: string; night?: string } = {};
+let neonAssetCacheWarm = false;
+
+export function isNeonDioramaAssetCacheWarm(): boolean {
+  return neonAssetCacheWarm;
 }
 
-function loadWebpTexture(
-  loader: THREE.TextureLoader,
+export function getCachedNeonDioramaPoster(isNight: boolean): string | null {
+  return (isNight ? cachedRoomPosterByTheme.night : cachedRoomPosterByTheme.day)
+    ?? cachedRoomPosterByTheme.day
+    ?? cachedRoomPosterByTheme.night
+    ?? null;
+}
+
+async function loadGlbAsset(loader: GLTFLoader, fileName: string): Promise<GLTF> {
+  const existing = cachedGlbPromises.get(fileName);
+  if (existing) return existing;
+  const promise = (async () => {
+    const url = resolvePublicAsset(`${ASSET_BASE}${fileName}`);
+    const buffer = await loadLocalResource(url, "arraybuffer");
+    return new Promise<GLTF>((resolve, reject) => {
+      loader.parse(buffer, "", resolve, reject);
+    });
+  })();
+  cachedGlbPromises.set(fileName, promise);
+  promise.catch(() => {
+    if (cachedGlbPromises.get(fileName) === promise) {
+      cachedGlbPromises.delete(fileName);
+    }
+  });
+  return promise;
+}
+
+function loadCachedWebpImage(fileName: string): Promise<HTMLImageElement> {
+  const existing = cachedWebpImages.get(fileName);
+  if (existing) return existing;
+  const url = resolvePublicAsset(`${ASSET_BASE}${fileName}`);
+  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.decoding = "async";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Failed to load texture ${fileName}`));
+    img.src = url;
+  });
+  cachedWebpImages.set(fileName, promise);
+  promise.catch(() => {
+    if (cachedWebpImages.get(fileName) === promise) {
+      cachedWebpImages.delete(fileName);
+    }
+  });
+  return promise;
+}
+
+async function loadWebpTexture(
+  _loader: THREE.TextureLoader,
   fileName: string,
   options: { flipY: boolean; colorSpace: THREE.ColorSpace; maxAnisotropy: number },
 ): Promise<THREE.Texture> {
-  const url = resolvePublicAsset(`${ASSET_BASE}${fileName}`);
-  return new Promise<THREE.Texture>((resolve, reject) => {
-    loader.load(
-      url,
-      (tex) => {
-        tex.flipY = options.flipY;
-        tex.colorSpace = options.colorSpace;
-        tex.magFilter = THREE.LinearFilter;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.generateMipmaps = true;
-        tex.anisotropy = Math.min(4, options.maxAnisotropy);
-        tex.needsUpdate = true;
-        resolve(tex);
-      },
-      undefined,
-      (err) => reject(err instanceof Error ? err : new Error(`Failed to load texture ${fileName}`)),
-    );
-  });
+  const img = await loadCachedWebpImage(fileName);
+  const tex = new THREE.Texture(img);
+  tex.flipY = options.flipY;
+  tex.colorSpace = options.colorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = Math.min(4, options.maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
 }
 
 interface BakedShaderUniforms {
@@ -452,11 +518,24 @@ export class NeonDioramaEngine {
   // Tight world-space bounding box strictly covering ONLY the upper back-wall floating bookshelves
   // above the desk & monitor — intentionally excludes the big TV, TV cabinet, coffee table & chess set.
   private wallBookshelfBounds: THREE.Box3 | null = null;
+  private roomFurnitureMesh: THREE.Mesh | null = null;
   private deskShelfMesh: THREE.Mesh | null = null;
+  private dogController: DioramaDogController | null = null;
+  private lastEmittedDogAnchor: DogScreenAnchor | null = null;
 
   // Smooth camera state: supports both bounded spherical Overview orbit and smooth Close-Up station flights
   private cameraView: DioramaCameraView = "overview";
+  private readonly defaultOverviewTarget = new THREE.Vector3(0, -1, 0);
   private readonly overviewTarget = new THREE.Vector3(0, -1, 0);
+  private roomRoot: THREE.Group | null = null;
+  private roomPanBounds: RoomPanBounds = {
+    minX: -3.2,
+    maxX: 3.2,
+    minY: -2.1,
+    maxY: 1.5,
+    minZ: -3.2,
+    maxZ: 3.2,
+  };
   private readonly baseRadius = 22.65;
   private readonly defaultSpherical = {
     azimuth: Math.PI * 0.75,
@@ -464,7 +543,8 @@ export class NeonDioramaEngine {
     radius: 22.65,
   };
   private desiredSpherical = { ...this.defaultSpherical };
-  private userZoomOffset = 0;
+  private zoomScale = DIORAMA_DEFAULT_ZOOM_SCALE;
+  private lastEmittedZoomPercent = 100;
 
   private readonly currentCamPos = new THREE.Vector3();
   private readonly desiredCamPos = new THREE.Vector3();
@@ -473,14 +553,20 @@ export class NeonDioramaEngine {
 
   private readonly stationMeshes = new Map<Exclude<DioramaCameraView, "overview">, THREE.Object3D>();
   private monitorWorldBox: THREE.Box3 | null = null;
+  private laptopWorldVertices: THREE.Vector3[] = [];
   private tvWorldBox: THREE.Box3 | null = null;
   private pinboardWorldBox: THREE.Box3 | null = null;
   private lastEmittedMonitorRect: MonitorScreenRect | null = null;
+  private lastEmittedLaptopRect: MonitorScreenRect | null = null;
   private lastEmittedTvRect: MonitorScreenRect | null = null;
   private lastEmittedPinboardRect: MonitorScreenRect | null = null;
+  private updateVinylScreenTex: ((state: VinylLaptopScreenState) => void) | null = null;
+  private updateTvScreenTex: ((state: SmartTvScreenState) => void) | null = null;
+  private pendingTvScreenState: SmartTvScreenState | null = null;
   private focusZoomDelta = 0;
 
   private isDragging = false;
+  private dragMode: "orbit" | "pan" = "orbit";
   private dragMoved = 0;
   private lastPointer = { x: 0, y: 0 };
   private hoveredId: DioramaHotspotId | null = null;
@@ -489,6 +575,7 @@ export class NeonDioramaEngine {
   // Dynamic Day <-> Night & RGB Neon lighting state
   private targetNightMix = 0;
   private currentNightMix = 0;
+  private updateBackdropMix: ((mix: number) => void) | null = null;
   private switchSpringPos = 0;
   private switchSpringVel = 0;
   private neonConfig: DioramaNeonConfig;
@@ -529,6 +616,8 @@ export class NeonDioramaEngine {
   private disposed = false;
   private lastWidth = 0;
   private lastHeight = 0;
+  private lastDpr = 1;
+  private needsResize = false;
   private ro: ResizeObserver;
   private startTime = performance.now();
   private lastFrameTime = performance.now();
@@ -553,7 +642,9 @@ export class NeonDioramaEngine {
     this.latestContent = { ...initialContent };
 
     this.scene = new THREE.Scene();
-    this.scene.background = this.track(createBackdropSpotlightTexture());
+    const dynamicBackdrop = createDynamicBackdropTexture(this.currentNightMix);
+    this.updateBackdropMix = dynamicBackdrop.update;
+    this.scene.background = this.track(dynamicBackdrop.texture);
 
     this.camera = new THREE.PerspectiveCamera(35, 16 / 9, 0.1, 200);
 
@@ -590,11 +681,25 @@ export class NeonDioramaEngine {
 
     this.bindEvents();
     this.syncSize(true);
+    // On warm return (after Genie minimize over cached room poster), start right at settled overview pose
+    // so the handoff from poster snapshot to live WebGL canvas is 100% seamless with zero jump!
+    if (neonAssetCacheWarm) {
+      this.currentCamPos.copy(this.desiredCamPos);
+      this.currentLookAt.copy(this.desiredLookAt);
+      this.camera.position.copy(this.currentCamPos);
+      this.camera.lookAt(this.currentLookAt);
+    }
+    this.renderer.render(this.scene, this.camera);
 
-    this.ro = new ResizeObserver(() => this.syncSize(true));
+    // Never call renderer.setSize inside ResizeObserver: mutating canvas.width/height after rAF and
+    // before Chromium's paint wipes the WebGL backbuffer to black and causes live-resize strobing!
+    this.ro = new ResizeObserver(() => {
+      this.needsResize = true;
+    });
     this.ro.observe(this.container);
 
     this.callbacks.onLoadStateChange?.("loading");
+    this.callbacks.onLoadProgress?.(14, "正在推开书房木门…");
     void this.loadRoomAssets();
 
     this.rafId = window.requestAnimationFrame(this.tick);
@@ -635,6 +740,19 @@ export class NeonDioramaEngine {
     const maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
 
     try {
+      const skipProgressSpams = neonAssetCacheWarm;
+      const totalAssets = 9;
+      let loadedAssets = 0;
+      const trackAsset = <T,>(promise: Promise<T>, label: string): Promise<T> =>
+        promise.then((result) => {
+          loadedAssets += 1;
+          if (!this.disposed && !skipProgressSpams) {
+            const pct = Math.min(88, Math.round(16 + (loadedAssets / totalAssets) * 72));
+            this.callbacks.onLoadProgress?.(pct, label);
+          }
+          return result;
+        });
+
       const [
         roomGltf,
         chairGltf,
@@ -645,56 +763,56 @@ export class NeonDioramaEngine {
         customFrameTextures,
         frameLightMapTex,
         smartphoneTex,
-        spotifyBgTex,
-        ...trackCardTextures
       ] = await Promise.all([
-        loadGlbAsset(gltfLoader, "RoomModel.glb"),
-        loadGlbAsset(gltfLoader, "chairtopDraco.glb"),
-        loadGlbAsset(gltfLoader, "clock.glb"),
-        loadWebpTexture(texLoader, "bakedTextureDaycmp.webp", {
-          flipY: false,
-          colorSpace: THREE.SRGBColorSpace,
-          maxAnisotropy,
-        }),
-        loadWebpTexture(texLoader, "roomTextureNightcmp.webp", {
-          flipY: false,
-          colorSpace: THREE.SRGBColorSpace,
-          maxAnisotropy,
-        }),
-        loadWebpTexture(texLoader, "roomTextureLightMapcmp.webp", {
-          flipY: false,
-          colorSpace: THREE.NoColorSpace,
-          maxAnisotropy,
-        }),
-        createPhotoFrameTextures(this.photoFramesConfig),
-        loadWebpTexture(texLoader, "bakeFrameLightMapcmp.webp", {
-          flipY: false,
-          colorSpace: THREE.NoColorSpace,
-          maxAnisotropy,
-        }),
-        loadWebpTexture(texLoader, "smartphoneWallpaper.webp", {
-          flipY: true,
-          colorSpace: THREE.SRGBColorSpace,
-          maxAnisotropy,
-        }),
-        loadWebpTexture(texLoader, "SpotifyClone.webp", {
-          flipY: true,
-          colorSpace: THREE.SRGBColorSpace,
-          maxAnisotropy,
-        }),
-        ...DIORAMA_MUSIC_TRACKS.flatMap((track) => [
-          loadWebpTexture(texLoader, track.pauseTex, {
+        trackAsset(loadGlbAsset(gltfLoader, "RoomModel.glb"), "正在布置书桌与书架…"),
+        trackAsset(loadGlbAsset(gltfLoader, "chairtopDraco.glb"), "正在摆正书房座椅…"),
+        trackAsset(loadGlbAsset(gltfLoader, "clock.glb"), "正在校准墙上时钟…"),
+        trackAsset(
+          loadWebpTexture(texLoader, "bakedTextureDaycmp.webp", {
+            flipY: false,
+            colorSpace: THREE.SRGBColorSpace,
+            maxAnisotropy,
+          }),
+          "正在引入窗外日照光影…",
+        ),
+        trackAsset(
+          loadWebpTexture(texLoader, "roomTextureNightcmp.webp", {
+            flipY: false,
+            colorSpace: THREE.SRGBColorSpace,
+            maxAnisotropy,
+          }),
+          "正在点亮深夜台灯与暖光…",
+        ),
+        trackAsset(
+          loadWebpTexture(texLoader, "roomTextureLightMapcmp.webp", {
+            flipY: false,
+            colorSpace: THREE.NoColorSpace,
+            maxAnisotropy,
+          }),
+          "正在调试书房氛围灯带…",
+        ),
+        trackAsset(createPhotoFrameTextures(this.photoFramesConfig), "正在擦拭书架相框…"),
+        trackAsset(
+          loadWebpTexture(texLoader, "bakeFrameLightMapcmp.webp", {
+            flipY: false,
+            colorSpace: THREE.NoColorSpace,
+            maxAnisotropy,
+          }),
+          "正在整理灵感照片墙…",
+        ),
+        trackAsset(
+          loadWebpTexture(texLoader, "smartphoneWallpaper.webp", {
             flipY: true,
             colorSpace: THREE.SRGBColorSpace,
             maxAnisotropy,
           }),
-          loadWebpTexture(texLoader, track.playTex, {
-            flipY: true,
-            colorSpace: THREE.SRGBColorSpace,
-            maxAnisotropy,
-          }),
-        ]),
+          "正在唤醒桌面伴读终端…",
+        ),
       ]);
+
+      if (!this.disposed) {
+        this.callbacks.onLoadProgress?.(95, "正在点亮黑胶唱机与阅读光影…");
+      }
 
       dracoLoader.dispose();
       const frameDayTex = customFrameTextures.dayTex;
@@ -708,18 +826,14 @@ export class NeonDioramaEngine {
         frameNightTex,
         frameLightMapTex,
         smartphoneTex,
-        spotifyBgTex,
-        ...trackCardTextures,
       ];
 
       if (this.disposed) {
         loadedTextures.forEach((t) => t.dispose());
-        this.disposeGltfScene(roomGltf);
-        this.disposeGltfScene(chairGltf);
-        this.disposeGltfScene(clockGltf);
         return;
       }
 
+      neonAssetCacheWarm = true;
       loadedTextures.forEach((t) => this.track(t));
 
       const roomShaderMat = this.track(
@@ -758,9 +872,10 @@ export class NeonDioramaEngine {
       ): THREE.Mesh | null => {
         const src = findNamedMesh(gltf, nodeName);
         if (!src) return null;
-        usedGeometries.add(src.geometry);
-        this.track(src.geometry);
-        const mesh = new THREE.Mesh(src.geometry, material);
+        // Clone geometry so cached GLTF stays intact across room returns while this WebGL context owns & disposes cleanly
+        const geo = this.track(src.geometry.clone());
+        usedGeometries.add(geo);
+        const mesh = new THREE.Mesh(geo, material);
         mesh.position.copy(src.position);
         mesh.quaternion.copy(src.quaternion);
         mesh.scale.copy(src.scale);
@@ -775,7 +890,7 @@ export class NeonDioramaEngine {
       // 1. Core Room Shell, Furniture, Props & Swiveling Chair
       // NOTE: `deskShelfStuf` contains props across the whole room (wall shelves, desk items, chess set, TV console).
       // We do NOT tag the whole mesh as `"bookshelf"`; instead we only recognize hits inside `wallBookshelfBounds`!
-      mountNode(roomGltf, "roomFurniture", roomShaderMat);
+      this.roomFurnitureMesh = mountNode(roomGltf, "roomFurniture", roomShaderMat);
       this.deskShelfMesh = mountNode(roomGltf, "deskShelfStuf", roomShaderMat);
       if (this.deskShelfMesh) {
         this.interactiveRoots.push(this.deskShelfMesh);
@@ -830,15 +945,15 @@ export class NeonDioramaEngine {
 
       const sphereSrc = findNamedMesh(roomGltf, "Sphere");
       if (sphereSrc) {
-        usedGeometries.add(sphereSrc.geometry);
-        this.track(sphereSrc.geometry);
+        const sphereGeo = this.track(sphereSrc.geometry.clone());
+        usedGeometries.add(sphereGeo);
         const sphereMat = this.track(
           new THREE.MeshBasicMaterial({ color: "#e8f8ff", toneMapped: false }),
         );
         const orbGroup = new THREE.Group();
         orbGroup.position.z = THREE.MathUtils.lerp(0.1, 0.6, this.switchSpringPos);
 
-        const orbMesh = new THREE.Mesh(sphereSrc.geometry, sphereMat);
+        const orbMesh = new THREE.Mesh(sphereGeo, sphereMat);
         orbMesh.position.copy(sphereSrc.position);
         orbMesh.quaternion.copy(sphereSrc.quaternion);
         orbMesh.scale.copy(sphereSrc.scale);
@@ -882,9 +997,12 @@ export class NeonDioramaEngine {
         this.addHoverOutline(monitorMesh, "monitor");
       }
 
-      // Laptop display uses exact SpotifyClone.webp + 5 interactive 3D song rows (`music1`..`music5`)
+      // Laptop display uses our live-painted 点点书房 Vinyl Turntable CanvasTexture (no fake Spotify clone)
+      const vinylScreen = createVinylLaptopScreenCanvas();
+      this.track(vinylScreen.texture);
+      this.updateVinylScreenTex = vinylScreen.update;
       const laptopBgMat = this.track(
-        new THREE.MeshBasicMaterial({ map: spotifyBgTex, toneMapped: false }),
+        new THREE.MeshBasicMaterial({ map: vinylScreen.texture, toneMapped: false }),
       );
       const laptopMesh = mountNode(roomGltf, "laptop", laptopBgMat, "laptop");
       if (laptopMesh) {
@@ -892,29 +1010,13 @@ export class NeonDioramaEngine {
         this.addHoverOutline(laptopMesh, "laptop");
       }
 
-      // Mount all 5 clickable 3D song cards flush in front of the laptop screen (+5mm along screen normal)
-      const laptopNormal = new THREE.Vector3(0.82, 0.155, -0.55).normalize();
-      DIORAMA_MUSIC_TRACKS.forEach((track, idx) => {
-        const pauseTex = trackCardTextures[idx * 2]!;
-        const playTex = trackCardTextures[idx * 2 + 1]!;
-        const rowMat = this.track(
-          new THREE.MeshBasicMaterial({ map: pauseTex, toneMapped: false }),
-        );
-        const rowMesh = mountNode(roomGltf, track.id, rowMat, track.id);
-        if (rowMesh) {
-          rowMesh.position.addScaledVector(laptopNormal, 0.005);
-          this.addHoverOutline(rowMesh, track.id, 15);
-          this.musicRows.set(track.id, {
-            info: track,
-            material: rowMat,
-            pauseTex,
-            playTex,
-          });
-        }
-      });
-
-      const tvTex = this.track(createTvScreenTexture());
-      const tvMat = this.track(new THREE.MeshBasicMaterial({ map: tvTex, toneMapped: false }));
+      const tvScreen = createSmartTvScreenCanvas();
+      this.track(tvScreen.texture);
+      this.updateTvScreenTex = tvScreen.update;
+      if (this.pendingTvScreenState) {
+        tvScreen.update(this.pendingTvScreenState);
+      }
+      const tvMat = this.track(new THREE.MeshBasicMaterial({ map: tvScreen.texture, toneMapped: false }));
       const tvMesh = mountNode(roomGltf, "tvdisplay", tvMat, "tv");
       if (tvMesh) {
         this.stationMeshes.set("tv", tvMesh);
@@ -935,9 +1037,9 @@ export class NeonDioramaEngine {
       const mountClockHand = (name: string): THREE.Mesh | null => {
         const src = findNamedMesh(clockGltf, name);
         if (!src) return null;
-        usedGeometries.add(src.geometry);
-        this.track(src.geometry);
-        const mesh = new THREE.Mesh(src.geometry, clockHandMat);
+        const geo = this.track(src.geometry.clone());
+        usedGeometries.add(geo);
+        const mesh = new THREE.Mesh(geo, clockHandMat);
         mesh.position.copy(src.position);
         mesh.rotation.set(0, 0, 0);
         roomRoot.add(mesh);
@@ -946,10 +1048,6 @@ export class NeonDioramaEngine {
       this.clockHourMesh = mountClockHand("clockHour");
       this.clockMinuteMesh = mountClockHand("clockMinute");
       this.clockSecondMesh = mountClockHand("clockSecond");
-
-      this.disposeUnusedGltfGeometries(roomGltf, usedGeometries);
-      this.disposeUnusedGltfGeometries(chairGltf, usedGeometries);
-      this.disposeUnusedGltfGeometries(clockGltf, usedGeometries);
 
       // Center the entire room assembly identically to `@react-three/drei`'s `<Center>`
       roomRoot.updateMatrixWorld(true);
@@ -960,6 +1058,21 @@ export class NeonDioramaEngine {
 
       if (monitorMesh) {
         this.monitorWorldBox = new THREE.Box3().setFromObject(monitorMesh);
+      }
+      if (laptopMesh) {
+        laptopMesh.updateWorldMatrix(true, false);
+        const posAttr = laptopMesh.geometry.attributes.position;
+        if (posAttr) {
+          const verts: THREE.Vector3[] = [];
+          for (let i = 0; i < posAttr.count; i++) {
+            verts.push(
+              new THREE.Vector3(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)).applyMatrix4(
+                laptopMesh.matrixWorld,
+              ),
+            );
+          }
+          this.laptopWorldVertices = verts;
+        }
       }
       if (tvMesh) {
         this.tvWorldBox = new THREE.Box3().setFromObject(tvMesh);
@@ -985,10 +1098,36 @@ export class NeonDioramaEngine {
         );
       }
 
+      this.roomRoot = roomRoot;
+      const centeredBox = new THREE.Box3().setFromObject(roomRoot);
+      const shrinkX = (centeredBox.max.x - centeredBox.min.x) * 0.2;
+      const shrinkY = (centeredBox.max.y - centeredBox.min.y) * 0.16;
+      const shrinkZ = (centeredBox.max.z - centeredBox.min.z) * 0.2;
+      this.roomPanBounds = {
+        minX: centeredBox.min.x + shrinkX,
+        maxX: centeredBox.max.x - shrinkX,
+        minY: Math.min(this.defaultOverviewTarget.y - 0.6, centeredBox.min.y + shrinkY),
+        maxY: Math.max(this.defaultOverviewTarget.y + 1.8, centeredBox.max.y - shrinkY),
+        minZ: centeredBox.min.z + shrinkZ,
+        maxZ: centeredBox.max.z - shrinkZ,
+      };
       this.scene.add(roomRoot);
+
+      // 8. Companion Golden Retriever living directly on the 3D wooden oak floor
+      const floorCollisionMeshes = [
+        this.roomFurnitureMesh,
+        this.deskShelfMesh,
+        this.chairTopMesh,
+      ].filter((m): m is THREE.Mesh => m !== null);
+      this.dogController = new DioramaDogController(this.scene, floorCollisionMeshes, centeredBox);
+      this.interactiveRoots.unshift(this.dogController.getHitTarget());
+
       this.applyNightMix(this.currentNightMix);
       this.applyNeonConfig();
       this.updateAnalogClock();
+      // Render the completed room synchronously BEFORE signalling "ready" so the warm poster fades onto a live frame!
+      this.renderer.render(this.scene, this.camera);
+      this.callbacks.onLoadProgress?.(100, "书房已就绪");
       this.callbacks.onLoadStateChange?.("ready");
     } catch (err) {
       dracoLoader.dispose();
@@ -1030,6 +1169,7 @@ export class NeonDioramaEngine {
   }
 
   private applyNightMix(mix: number): void {
+    this.updateBackdropMix?.(mix);
     for (const mat of this.nightMixMaterials) {
       const u = mat.uniforms.NightMix;
       if (u) u.value = mix;
@@ -1045,6 +1185,7 @@ export class NeonDioramaEngine {
     if (this.pinboardMat) {
       this.pinboardMat.color.copy(this.dayPinboardColor).lerp(this.nightPinboardColor, mix);
     }
+    this.dogController?.setNightMix(mix);
   }
 
   private applyNeonConfig(): void {
@@ -1107,6 +1248,15 @@ export class NeonDioramaEngine {
     await renderPinboardToCanvas(canvas, this.pinboardItems);
     if (this.disposed || token !== this.pinboardRenderToken) return;
     tex.needsUpdate = true;
+  }
+
+  public updateVinylScreen(state: VinylLaptopScreenState): void {
+    this.updateVinylScreenTex?.(state);
+  }
+
+  public updateTvScreen(state: SmartTvScreenState): void {
+    this.pendingTvScreenState = state;
+    this.updateTvScreenTex?.(state);
   }
 
   public updateLiveContent(content: NeonDioramaContentSnapshot): void {
@@ -1215,15 +1365,99 @@ export class NeonDioramaEngine {
     }
   }
 
+  private emitZoomPercent(): void {
+    const pct = zoomScaleToPercent(this.zoomScale);
+    if (pct !== this.lastEmittedZoomPercent) {
+      this.lastEmittedZoomPercent = pct;
+      this.callbacks.onZoomChange?.(pct);
+    }
+  }
+
+  private pickCursorWorldPoint(): THREE.Vector3 | null {
+    if (this.pointerNdc.x < -1 || this.pointerNdc.x > 1 || this.pointerNdc.y < -1 || this.pointerNdc.y > 1) {
+      return null;
+    }
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    if (this.roomRoot) {
+      const hits = this.raycaster.intersectObject(this.roomRoot, true);
+      for (const hit of hits) {
+        if (hit.object instanceof THREE.Mesh) {
+          return hit.point.clone();
+        }
+      }
+    }
+    const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.defaultOverviewTarget.y);
+    const point = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(floorPlane, point) ? point : null;
+  }
+
+  private applyOverviewZoom(nextScale: number, cursorWorldPoint: THREE.Vector3 | null): void {
+    const prevScale = this.zoomScale;
+    const clamped = clampZoomScale(nextScale);
+    if (Math.abs(clamped - prevScale) < 0.0005) return;
+
+    const nextTarget = computeNextOverviewTarget({
+      currentTarget: this.overviewTarget,
+      defaultTarget: this.defaultOverviewTarget,
+      cursorWorldPoint,
+      prevZoom: prevScale,
+      nextZoom: clamped,
+      bounds: this.roomPanBounds,
+    });
+    this.overviewTarget.set(nextTarget.x, nextTarget.y, nextTarget.z);
+    this.zoomScale = clamped;
+    this.desiredSpherical.radius = this.computeFittedBaseRadius() / this.zoomScale;
+    this.syncDesiredOverviewCamera();
+    this.emitZoomPercent();
+  }
+
+  public getZoomPercent(): number {
+    return zoomScaleToPercent(this.zoomScale);
+  }
+
+  public zoomBy(factor: number): void {
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    if (this.cameraView === "overview") {
+      this.applyOverviewZoom(this.zoomScale * factor, null);
+    } else {
+      const step = -Math.log(factor) * 1.15;
+      this.focusZoomDelta = Math.max(-0.75, Math.min(2.0, this.focusZoomDelta + step));
+      const pose = this.computeStationFocusPose(this.cameraView);
+      if (pose) {
+        this.desiredCamPos.copy(pose.position);
+        this.desiredLookAt.copy(pose.target);
+      }
+    }
+  }
+
+  public resetZoom(): void {
+    if (this.cameraView !== "overview") {
+      this.focusZoomDelta = 0;
+      const pose = this.computeStationFocusPose(this.cameraView);
+      if (pose) {
+        this.desiredCamPos.copy(pose.position);
+        this.desiredLookAt.copy(pose.target);
+      }
+      return;
+    }
+    this.zoomScale = DIORAMA_DEFAULT_ZOOM_SCALE;
+    this.overviewTarget.copy(this.defaultOverviewTarget);
+    this.desiredSpherical.radius = this.computeFittedBaseRadius();
+    this.syncDesiredOverviewCamera();
+    this.emitZoomPercent();
+  }
+
   public resetCamera(): void {
-    this.userZoomOffset = 0;
+    this.zoomScale = DIORAMA_DEFAULT_ZOOM_SCALE;
     this.focusZoomDelta = 0;
+    this.overviewTarget.copy(this.defaultOverviewTarget);
     this.desiredSpherical.azimuth = this.defaultSpherical.azimuth;
     this.desiredSpherical.polar = this.defaultSpherical.polar;
     this.desiredSpherical.radius = this.computeFittedBaseRadius();
     const wasFocused = this.cameraView !== "overview";
     this.cameraView = "overview";
     this.syncDesiredOverviewCamera();
+    this.emitZoomPercent();
     if (wasFocused) {
       this.callbacks.onCameraViewChange?.("overview");
     }
@@ -1257,11 +1491,12 @@ export class NeonDioramaEngine {
     }
 
     if (view === "laptop") {
-      // Exact face-on surface normal of `laptop` & `music1..music5` decoded from RoomModel.glb
+      // Exact face-on surface normal of `laptop` decoded from RoomModel.glb;
+      // frame generously (~86% width / 80% height) so the interactive Vinyl Turntable is crisp & spacious!
       const dir = new THREE.Vector3(0.82, 0.155, -0.55).normalize();
       const screenWidth = Math.hypot(size.x, size.z);
-      const dist = fitDistance(screenWidth * 1.06, size.y * 1.18, 0.78, 0.72, 1.38) + this.focusZoomDelta;
-      const target = new THREE.Vector3(center.x, center.y - 0.035, center.z);
+      const dist = fitDistance(screenWidth * 1.03, size.y * 1.12, 0.86, 0.8, 1.2) + this.focusZoomDelta;
+      const target = new THREE.Vector3(center.x, center.y - 0.025, center.z);
       return {
         position: target.clone().addScaledVector(dir, dist),
         target,
@@ -1345,21 +1580,21 @@ export class NeonDioramaEngine {
   }
 
   private syncSize(immediate = false): void {
+    this.needsResize = false;
     const rect = this.container.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
-    if (w === this.lastWidth && h === this.lastHeight) return;
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    if (w === this.lastWidth && h === this.lastHeight && dpr === this.lastDpr) return;
     this.lastWidth = w;
     this.lastHeight = h;
+    this.lastDpr = dpr;
 
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
 
     if (this.cameraView === "overview") {
-      this.desiredSpherical.radius = Math.max(
-        9.5,
-        Math.min(34, this.computeFittedBaseRadius() + this.userZoomOffset),
-      );
+      this.desiredSpherical.radius = this.computeFittedBaseRadius() / this.zoomScale;
       this.syncDesiredOverviewCamera();
     } else {
       const pose = this.computeStationFocusPose(this.cameraView);
@@ -1370,6 +1605,7 @@ export class NeonDioramaEngine {
     }
 
     if (immediate) {
+      this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(w, h, false);
     }
   }
@@ -1389,6 +1625,10 @@ export class NeonDioramaEngine {
       }
       const id = hit.object.userData.hotspotId as DioramaHotspotId | undefined;
       if (id) {
+        // Ignore the roaming puppy while focused tightly on a screen so clicking outside returns cleanly to overview
+        if (id === "dog" && this.cameraView !== "overview") {
+          continue;
+        }
         // In Overview mode, hovering/clicking any song row maps cleanly to the laptop station
         if (isMusicTrackId(id) && this.cameraView !== "laptop") {
           return "laptop";
@@ -1459,14 +1699,15 @@ export class NeonDioramaEngine {
   }
 
   private readonly onPointerDown = (ev: PointerEvent) => {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 && ev.button !== 1 && ev.button !== 2) return;
     this.isDragging = true;
+    this.dragMode = ev.button === 2 || ev.button === 1 || ev.shiftKey ? "pan" : "orbit";
     this.dragMoved = 0;
     this.lastPointer = { x: ev.clientX, y: ev.clientY };
     this.updatePointerFromEvent(ev);
     this.renderer.domElement.setPointerCapture(ev.pointerId);
     if (this.cameraView === "overview") {
-      this.renderer.domElement.style.cursor = "grabbing";
+      this.renderer.domElement.style.cursor = this.dragMode === "pan" ? "move" : "grabbing";
     }
   };
 
@@ -1479,14 +1720,26 @@ export class NeonDioramaEngine {
       this.dragMoved += Math.hypot(dx, dy);
 
       if (this.cameraView === "overview") {
-        this.desiredSpherical.azimuth = Math.max(
-          Math.PI * 0.52,
-          Math.min(Math.PI * 0.98, this.desiredSpherical.azimuth - dx * 0.0052),
-        );
-        this.desiredSpherical.polar = Math.max(
-          Math.PI * 0.14,
-          Math.min(Math.PI * 0.46, this.desiredSpherical.polar - dy * 0.0044),
-        );
+        if (this.dragMode === "pan") {
+          const panScale = (this.desiredSpherical.radius / Math.max(360, this.lastHeight || 720)) * 0.72;
+          const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+          const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+          const candidate = this.overviewTarget
+            .clone()
+            .addScaledVector(right, -dx * panScale)
+            .addScaledVector(up, dy * panScale);
+          const clamped = clampTargetToRoomBounds(candidate, this.roomPanBounds);
+          this.overviewTarget.set(clamped.x, clamped.y, clamped.z);
+        } else {
+          this.desiredSpherical.azimuth = Math.max(
+            Math.PI * 0.52,
+            Math.min(Math.PI * 0.98, this.desiredSpherical.azimuth - dx * 0.0052),
+          );
+          this.desiredSpherical.polar = Math.max(
+            Math.PI * 0.14,
+            Math.min(Math.PI * 0.46, this.desiredSpherical.polar - dy * 0.0044),
+          );
+        }
         this.syncDesiredOverviewCamera();
       }
 
@@ -1502,7 +1755,9 @@ export class NeonDioramaEngine {
 
   private readonly onPointerUp = (ev: PointerEvent) => {
     if (!this.isDragging) return;
+    const endedDragMode = this.dragMode;
     this.isDragging = false;
+    this.dragMode = "orbit";
     try {
       this.renderer.domElement.releasePointerCapture(ev.pointerId);
     } catch {
@@ -1510,13 +1765,18 @@ export class NeonDioramaEngine {
     }
     this.updatePointerFromEvent(ev);
 
-    if (this.dragMoved < 6) {
+    if (this.dragMoved < 6 && endedDragMode === "orbit") {
       const hitId = this.pickHotspot();
       if (!hitId) {
         // Clicking outside while focused smoothly glides back to room overview (exact Room_Portfolio UX)
         if (this.cameraView !== "overview") {
           this.returnToOverview();
+        } else {
+          this.trySummonDogAtPointer();
         }
+      } else if (hitId === "dog") {
+        this.dogController?.pet();
+        this.callbacks.onDogPetted?.();
       } else if (isMusicTrackId(hitId)) {
         if (this.cameraView !== "laptop") {
           this.focusView("laptop");
@@ -1550,23 +1810,39 @@ export class NeonDioramaEngine {
 
   private readonly onWheel = (ev: WheelEvent) => {
     ev.preventDefault();
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      this.pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
     if (this.cameraView === "overview") {
-      const base = this.computeFittedBaseRadius();
-      this.userZoomOffset = Math.max(
-        9.5 - base,
-        Math.min(34 - base, this.userZoomOffset + ev.deltaY * 0.015),
-      );
-      this.desiredSpherical.radius = Math.max(9.5, Math.min(34, base + this.userZoomOffset));
-      this.syncDesiredOverviewCamera();
+      const factor = computeWheelZoomFactor({
+        deltaY: ev.deltaY,
+        deltaMode: ev.deltaMode,
+        ctrlKey: ev.ctrlKey,
+      });
+      if (Math.abs(factor - 1) < 0.0002) return;
+      const cursorPoint = factor > 1 ? this.pickCursorWorldPoint() : null;
+      this.applyOverviewZoom(this.zoomScale * factor, cursorPoint);
     } else {
-      // Gentle close-up zoom fine-tuning while focused on a screen
-      this.focusZoomDelta = Math.max(-0.7, Math.min(1.8, this.focusZoomDelta + ev.deltaY * 0.0025));
+      // Smooth close-up zoom fine-tuning while focused on a screen
+      const step = computeFocusZoomStep({
+        deltaY: ev.deltaY,
+        deltaMode: ev.deltaMode,
+        ctrlKey: ev.ctrlKey,
+      });
+      this.focusZoomDelta = Math.max(-0.75, Math.min(2.0, this.focusZoomDelta + step));
       const pose = this.computeStationFocusPose(this.cameraView);
       if (pose) {
         this.desiredCamPos.copy(pose.position);
         this.desiredLookAt.copy(pose.target);
       }
     }
+  };
+
+  private readonly onContextMenu = (ev: MouseEvent) => {
+    ev.preventDefault();
   };
 
   private readonly onDoubleClick = () => {
@@ -1583,6 +1859,7 @@ export class NeonDioramaEngine {
     el.addEventListener("pointerleave", this.onPointerLeave);
     el.addEventListener("wheel", this.onWheel, { passive: false });
     el.addEventListener("dblclick", this.onDoubleClick);
+    el.addEventListener("contextmenu", this.onContextMenu);
   }
 
   private unbindEvents(): void {
@@ -1594,19 +1871,26 @@ export class NeonDioramaEngine {
     el.removeEventListener("pointerleave", this.onPointerLeave);
     el.removeEventListener("wheel", this.onWheel);
     el.removeEventListener("dblclick", this.onDoubleClick);
+    el.removeEventListener("contextmenu", this.onContextMenu);
   }
 
   private readonly tick = () => {
     if (this.disposed) return;
     this.rafId = window.requestAnimationFrame(this.tick);
 
+    // Apply any pending window resize or cross-monitor DPR change atomically right before rendering!
+    const curDpr = Math.min(1.5, window.devicePixelRatio || 1);
+    if (this.needsResize || curDpr !== this.lastDpr) {
+      this.syncSize(true);
+    }
+
     const nowMs = performance.now();
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameTime) / 1000));
     this.lastFrameTime = nowMs;
     const elapsed = (nowMs - this.startTime) * 0.001;
 
-    // 1. Silky exponential camera flight for both Overview orbit & Station close-ups
-    const camSpeed = this.cameraView === "overview" ? 6.8 : 5.6;
+    // 1. Silky exponential camera flight for both Overview orbit/zoom & Station close-ups
+    const camSpeed = this.cameraView === "overview" ? 9.4 : 6.2;
     const camDamp = 1 - Math.exp(-camSpeed * dt);
     this.currentCamPos.lerp(this.desiredCamPos, camDamp);
     this.currentLookAt.lerp(this.desiredLookAt, camDamp);
@@ -1614,8 +1898,9 @@ export class NeonDioramaEngine {
     this.camera.lookAt(this.currentLookAt);
     this.camera.updateMatrixWorld();
 
-    // Project 3D monitor, TV & pinboard frame corners to 2D viewport coordinates for embedded live UIs
+    // Project 3D monitor, laptop, TV & pinboard frame corners to 2D viewport coordinates for embedded live UIs
     this.syncMonitorOverlayRect();
+    this.syncLaptopOverlayRect();
     this.syncTvOverlayRect();
     this.syncPinboardOverlayRect();
 
@@ -1653,8 +1938,56 @@ export class NeonDioramaEngine {
     // 5. Real-time local analog wall clock
     this.updateAnalogClock();
 
+    // 6. Companion 3D Golden Retriever roaming, floor ripple, and projected speech-bubble anchor
+    if (this.dogController) {
+      this.dogController.update(dt, this.camera);
+      this.syncDogScreenAnchor();
+    }
+
     this.renderer.render(this.scene, this.camera);
   };
+
+  private trySummonDogAtPointer(): boolean {
+    if (!this.dogController || this.cameraView !== "overview") return false;
+    const surfaces = [this.roomFurnitureMesh, this.deskShelfMesh, this.chairTopMesh].filter(
+      (m): m is THREE.Mesh => m !== null,
+    );
+    if (surfaces.length === 0) return false;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(surfaces, false);
+    const topHit = hits[0];
+    if (!topHit || !this.dogController.isPointOnOpenFloor(topHit.point)) {
+      return false;
+    }
+    const ok = this.dogController.summonToWorldPoint(topHit.point);
+    if (ok) {
+      this.callbacks.onDogSummoned?.();
+    }
+    return ok;
+  }
+
+  private syncDogScreenAnchor(): void {
+    if (!this.callbacks.onDogScreenAnchor) return;
+    if (this.cameraView !== "overview" || !this.dogController || this.lastWidth <= 0 || this.lastHeight <= 0) {
+      if (this.lastEmittedDogAnchor !== null) {
+        this.lastEmittedDogAnchor = null;
+        this.callbacks.onDogScreenAnchor(null);
+      }
+      return;
+    }
+    const anchor = this.dogController.getHeadScreenAnchor(this.camera, this.lastWidth, this.lastHeight);
+    const prev = this.lastEmittedDogAnchor;
+    if (
+      prev &&
+      prev.visible === anchor.visible &&
+      Math.abs(prev.x - anchor.x) < 0.6 &&
+      Math.abs(prev.y - anchor.y) < 0.6
+    ) {
+      return;
+    }
+    this.lastEmittedDogAnchor = anchor;
+    this.callbacks.onDogScreenAnchor(anchor);
+  }
 
   private syncMonitorOverlayRect(): void {
     if (!this.callbacks.onMonitorScreenRect) return;
@@ -1700,6 +2033,67 @@ export class NeonDioramaEngine {
     const nextRect: MonitorScreenRect = { left, top, width, height, visible };
     this.lastEmittedMonitorRect = nextRect;
     this.callbacks.onMonitorScreenRect(nextRect);
+  }
+
+  private syncLaptopOverlayRect(): void {
+    if (!this.callbacks.onLaptopScreenRect) return;
+    if (
+      this.cameraView !== "laptop" ||
+      this.laptopWorldVertices.length === 0 ||
+      this.lastWidth <= 0 ||
+      this.lastHeight <= 0
+    ) {
+      if (this.lastEmittedLaptopRect !== null) {
+        this.lastEmittedLaptopRect = null;
+        this.callbacks.onLaptopScreenRect(null);
+      }
+      return;
+    }
+
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    const tmp = new THREE.Vector3();
+    for (const v of this.laptopWorldVertices) {
+      tmp.copy(v).project(this.camera);
+      const sx = (tmp.x + 1) * 0.5 * this.lastWidth;
+      const sy = (1 - tmp.y) * 0.5 * this.lastHeight;
+      if (sx < minX) minX = sx;
+      if (sx > maxX) maxX = sx;
+      if (sy < minY) minY = sy;
+      if (sy > maxY) maxY = sy;
+    }
+
+    // Slight inward inset keeps the crisp 2D vinyl turntable snug inside the angled 3D bezel.
+    const rawW = Math.max(0, maxX - minX);
+    const rawH = Math.max(0, maxY - minY);
+    const padX = rawW * 0.015;
+    const padY = rawH * 0.018;
+    const left = minX + padX;
+    const top = minY + padY;
+    const width = Math.max(0, rawW - padX * 2);
+    const height = Math.max(0, rawH - padY * 2);
+    const visible =
+      this.currentCamPos.distanceTo(this.desiredCamPos) < 0.85 &&
+      width >= 260 &&
+      height >= 160;
+
+    const prev = this.lastEmittedLaptopRect;
+    if (
+      prev &&
+      prev.visible === visible &&
+      Math.abs(prev.left - left) < 0.75 &&
+      Math.abs(prev.top - top) < 0.75 &&
+      Math.abs(prev.width - width) < 0.75 &&
+      Math.abs(prev.height - height) < 0.75
+    ) {
+      return;
+    }
+
+    const nextRect: MonitorScreenRect = { left, top, width, height, visible };
+    this.lastEmittedLaptopRect = nextRect;
+    this.callbacks.onLaptopScreenRect(nextRect);
   }
 
   private syncTvOverlayRect(): void {
@@ -1797,11 +2191,32 @@ export class NeonDioramaEngine {
 
   public dispose(): void {
     if (this.disposed) return;
+    // Snapshot the settled 3D room before releasing WebGL so returning via Genie minimize stays 60fps
+    // over a crisp frozen room frame while deferring WebGL re-init until after the 560ms Genie warp!
+    if (this.roomFurnitureMesh && this.lastWidth > 120 && this.lastHeight > 120) {
+      try {
+        this.renderer.render(this.scene, this.camera);
+        const scale = Math.min(1, 960 / this.lastWidth);
+        const snap = document.createElement("canvas");
+        snap.width = Math.max(1, Math.round(this.lastWidth * scale));
+        snap.height = Math.max(1, Math.round(this.lastHeight * scale));
+        const sCtx = snap.getContext("2d");
+        if (sCtx) {
+          sCtx.drawImage(this.renderer.domElement, 0, 0, snap.width, snap.height);
+          const key = this.targetNightMix >= 0.5 ? "night" : "day";
+          cachedRoomPosterByTheme[key] = snap.toDataURL("image/jpeg", 0.84);
+        }
+      } catch {
+        // Ignore snapshot capture failure
+      }
+    }
     this.disposed = true;
     this.stopMusic();
     window.cancelAnimationFrame(this.rafId);
     this.ro.disconnect();
     this.unbindEvents();
+    this.dogController?.dispose();
+    this.dogController = null;
 
     for (const item of this.disposables) {
       try {

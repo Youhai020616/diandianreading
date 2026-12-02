@@ -389,8 +389,8 @@ function ReaderSession({
           aria-expanded={railOpen} onClick={onToggleRail}>
           <IconPanelLeft size={17} />
         </button>
-        <button type="button" className="lr-tool" aria-label="返回书库" title="返回本地书库" onClick={onBack}>
-          <IconArrowLeft size={17} /><span>书库</span>
+        <button type="button" className="lr-tool" aria-label="返回图书馆" title="返回图书馆" onClick={onBack}>
+          <IconArrowLeft size={17} /><span>图书馆</span>
         </button>
         <span className="lr-divider" aria-hidden="true" />
         <button type="button" className="lr-tool" aria-label="目录" title="目录" disabled={!info || !!error}
@@ -423,7 +423,10 @@ function ReaderSession({
       </div>
     </header>
 
-    <div className="lr-page" aria-busy={!info && !error}>
+    <div className={`lr-page ${appearance.columns === 2 ? "is-book-spread" : ""}`} aria-busy={!info && !error}>
+      {appearance.columns === 2 && info && !error && (
+        <div className="lr-book-spine-crease" aria-hidden="true" />
+      )}
       {book && !error && <EpubSurface ref={surface} bytes={book.bytes}
         initialLocator={initialTarget.current || book.location || null} appearance={surfaceAppearance} highlights={highlights}
         translation={bilingual.mode} translationRevision={bilingual.revision} onTranslate={bilingual.translate} onTranslationError={bilingual.setIssue}

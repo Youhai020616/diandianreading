@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import type { BrowserSearchEngineId } from "../app/browserOmnibox";
 import deepseekLogo from "../assets/models/deepseek.png";
 import kimiLogo from "../assets/models/kimi.png";
 import openaiLogo from "../assets/models/openai.png";
@@ -464,4 +465,75 @@ export const SiteBrandIcon: React.FC<{ url?: string; faviconUrl?: string; size?:
   }
 
   return <IconGlobe size={size} style={{ flexShrink: 0, opacity: 0.72 }} />;
+};
+
+export const SearchEngineIcon: React.FC<{ engineId: BrowserSearchEngineId; size?: number }> = ({
+  engineId,
+  size = 13,
+}) => {
+  const imgStyle: React.CSSProperties = {
+    width: size,
+    height: size,
+    borderRadius: Math.max(3, Math.round(size * 0.25)),
+    objectFit: "cover",
+    flexShrink: 0,
+    display: "block",
+  };
+
+  if (engineId === "weread") {
+    return <img src={wereadLogo} alt="" width={size} height={size} draggable={false} style={imgStyle} />;
+  }
+  if (engineId === "douban") {
+    return <img src={doubanLogo} alt="" width={size} height={size} draggable={false} style={imgStyle} />;
+  }
+  if (engineId === "bilibili") {
+    return <img src={bilibiliLogo} alt="" width={size} height={size} draggable={false} style={imgStyle} />;
+  }
+  if (engineId === "zhihu") {
+    return <img src={zhihuLogo} alt="" width={size} height={size} draggable={false} style={imgStyle} />;
+  }
+  if (engineId === "google") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
+        <path
+          fill="#4285F4"
+          d="M21.8 12.23c0-.72-.06-1.41-.18-2.08H12v3.94h5.5a4.7 4.7 0 0 1-2.04 3.08v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.5z"
+        />
+        <path
+          fill="#34A853"
+          d="M12 22c2.76 0 5.07-.91 6.76-2.47l-3.3-2.56c-.91.61-2.08.97-3.46.97-2.66 0-4.92-1.8-5.73-4.22H2.86v2.64A10.22 10.22 0 0 0 12 22z"
+        />
+        <path
+          fill="#FBBC05"
+          d="M6.27 13.72a6.14 6.14 0 0 1 0-3.44V7.64H2.86a10.22 10.22 0 0 0 0 8.72l3.41-2.64z"
+        />
+        <path
+          fill="#EA4335"
+          d="M12 6.06c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.06 2.99 14.76 2 12 2a10.22 10.22 0 0 0-9.14 5.64l3.41 2.64c.81-2.42 3.07-4.22 5.73-4.22z"
+        />
+      </svg>
+    );
+  }
+  if (engineId === "baidu") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
+        <rect x="2" y="2" width="20" height="20" rx="6" fill="#2932E1" />
+        <circle cx="8.3" cy="9.2" r="1.45" fill="#fff" />
+        <circle cx="11.5" cy="7.4" r="1.4" fill="#fff" />
+        <circle cx="15.1" cy="8.2" r="1.45" fill="#fff" />
+        <circle cx="17.1" cy="11.2" r="1.35" fill="#fff" />
+        <path
+          fill="#fff"
+          d="M12.3 11.4c-2.6 0-4.7 1.85-4.7 4 0 1.45 1.15 2.45 2.65 2.45.95 0 1.55-.35 2.1-.35.55 0 1.15.35 2.05.35 1.55 0 2.7-1.02 2.7-2.48 0-2.15-2.15-3.97-4.8-3.97z"
+        />
+      </svg>
+    );
+  }
+  // Bing default mark
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
+      <path fill="#008373" d="M6.5 3.2L10.4 4.6v11.6l5.9-3.4-2.8-1.3-1.4-3.4 7.4 2.7v3.8L10.4 20.5 6.5 18.3V3.2z" />
+      <path fill="#00A99D" d="M10.4 16.2l9.1-5.4v3.8l-9.1 5.9v-4.3z" />
+    </svg>
+  );
 };

@@ -17,11 +17,21 @@ export interface BrowserTabSummary {
   canGoForward: boolean;
 }
 
+export interface OmniboxSuggestionItem {
+  kind: "search" | "url" | "site" | "suggest";
+  text: string;
+  subtitle?: string;
+  url: string;
+  engineId?: string;
+  iconKey?: string;
+}
+
 export interface BrowserStateSnapshot {
   visible: boolean;
   suppressed: boolean;
   activeAccountId: string;
   activeTabId: string | null;
+  searchEngineId?: string;
   accounts: BrowserAccount[];
   tabs: BrowserTabSummary[];
 }

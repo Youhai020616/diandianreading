@@ -10,6 +10,8 @@ export * from "./desktop/cards";
 export * from "./desktop/browser";
 export * from "./desktop/router";
 export * from "./desktop/reader";
+export * from "./desktop/music";
+export * from "./desktop/tv";
 export * from "./desktop/app";
 export * from "./desktop/bridge";
 

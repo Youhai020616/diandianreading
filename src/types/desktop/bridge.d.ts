@@ -1,7 +1,21 @@
 /** The window.diandian API exposed by electron/preload.ts. */
 import type { AgentEvent, AppInfo, AvailableModelsResult, ChatSessionDetail, ChatSessionSummary, PublicModelSettings, SafetyMode, StyleDistillSuggestion, TwinProfileState } from "./agent";
-import type { AppMenuActionEvent, AppQuickActionEvent, LocalWeatherSnapshot, PetQuickQuoteEvent, PetWindowMode, PetWindowState } from "./app";
-import type { BrowserStateSnapshot, CookieImportPreview, PageContentSnapshot, PublicLocalBrowserProfile, ReadingSiteGroupId, ReadingSiteGroupSummary } from "./browser";
+import type { AppMenuActionEvent, AppQuickActionEvent, DockContextMenuItem, DockContextMenuRequest, LocalWeatherSnapshot, PetQuickQuoteEvent, PetWindowMode, PetWindowState } from "./app";
+import type {
+  FloatingVinylAction,
+  FloatingVinylStatePayload,
+  NeteaseAccountProfile,
+  NeteasePlaylistDetail,
+  NeteasePlaylistSummary,
+  NeteaseQrPollStatus,
+  NeteaseQrStartResult,
+  NeteaseTrackSummary,
+  PublicLocalAudioTrack,
+  StudyMusicLibrarySnapshot,
+  SyncedLyricLine,
+} from "./music";
+import type { StudyTvBounds, StudyTvChannel, StudyTvStateSnapshot } from "./tv";
+import type { BrowserStateSnapshot, CookieImportPreview, OmniboxSuggestionItem, PageContentSnapshot, PublicLocalBrowserProfile, ReadingSiteGroupId, ReadingSiteGroupSummary } from "./browser";
 import type { CardTemplateMeta, CarouselDeckPayload, CarouselSlide, ConceptVisualPayload, MonthlyPosterPayload, ReadingCardPayload } from "./cards";
 import type { BookMetadataSearchResult, BookRecord, BookSource, DraftKind, DraftRecord, HighlightRecord, ImportNotesResult, NotebookItemKind, NotebookRecord, ObsidianExportOutcome, ObsidianVaultCandidate, ReadingStatsSummary, RecallHighlightItem, RelatedHighlightItem, RevisionAuthorKind, WeReadNotebookBook, WeReadSyncOutcome } from "./library";
 import type { OpenReaderBook, ReaderAnnotation, ReaderAnnotationInput, ReaderTranslationInput, ReaderTranslationSettings, ReaderTranslationSettingsInput } from "./reader";
@@ -17,6 +31,7 @@ export interface DesktopBridgeApi {
       toolbarHeight?: number;
     }): Promise<{ dataUrl: string | null; toolbarDataUrl?: string | null }>;
     getLocalWeather(input?: { city?: string; forceRefresh?: boolean }): Promise<LocalWeatherSnapshot>;
+    showDockMenu(input: DockContextMenuRequest): Promise<{ action: string | null }>;
     onThemeChanged(callback: (payload: { theme: "light" | "dark" }) => void): () => void;
     onQuickAction(callback: (payload: AppQuickActionEvent) => void): () => void;
     onMenuAction(callback: (payload: AppMenuActionEvent) => void): () => void;
@@ -64,6 +79,22 @@ export interface DesktopBridgeApi {
     setVisible(visible: boolean): Promise<BrowserStateSnapshot>;
     setSuppressed(suppressed: boolean): void;
     showMoreMenu(pos: { x: number; y: number }): Promise<{ opened: boolean }>;
+    pickSearchEngine(input: {
+      x: number;
+      y: number;
+      currentId: string;
+    }): Promise<{ selectedId: string | null }>;
+    setSearchEngine(engineId: string): Promise<BrowserStateSnapshot>;
+    getSuggestions(input: { query: string; engineId?: string }): Promise<OmniboxSuggestionItem[]>;
+    showOmniboxSuggestions(input: {
+      x: number;
+      y: number;
+      width: number;
+      query: string;
+      items: OmniboxSuggestionItem[];
+      activeIndex: number;
+    }): Promise<{ shown: boolean }>;
+    hideOmniboxSuggestions(): Promise<{ hidden: boolean }>;
     pickCookieFile(): Promise<
       | { canceled: true }
       | ({ canceled: false; fileName: string } & CookieImportPreview)
@@ -94,14 +125,47 @@ export interface DesktopBridgeApi {
     onStateChanged(callback: (snapshot: BrowserStateSnapshot) => void): () => void;
   };
   browserMenu: {
+    getData(): Promise<{
+      mode?: "more" | "search-engine" | "omnibox-suggest" | "dock-context";
+      openSeq?: number;
+      url?: string;
+      zoomPercent?: number;
+      currentEngineId?: string;
+      query?: string;
+      items?: OmniboxSuggestionItem[];
+      dockItems?: DockContextMenuItem[];
+      caretOffsetX?: number;
+      activeIndex?: number;
+      theme?: "light" | "dark";
+    } | null>;
     zoom(action: "in" | "out" | "reset"): Promise<{ zoomPercent: number }>;
     runAction(
       action: "copy-url" | "open-external" | "import-cookie" | "open-downloads" | "open-settings",
     ): Promise<{ ok: boolean }>;
+    selectEngine(engineId: string): Promise<{ selected: boolean }>;
+    pickSuggestion(url: string): Promise<{ ok: boolean }>;
+    pickDockAction(actionId: string): Promise<{ ok: boolean }>;
     close(): Promise<{ closed: boolean }>;
-    onData(callback: (data: { url?: string; zoomPercent?: number; theme?: "light" | "dark" }) => void): () => void;
+    onData(
+      callback: (data: {
+        mode?: "more" | "search-engine" | "omnibox-suggest" | "dock-context";
+        openSeq?: number;
+        url?: string;
+        zoomPercent?: number;
+        currentEngineId?: string;
+        query?: string;
+        items?: OmniboxSuggestionItem[];
+        dockItems?: DockContextMenuItem[];
+        caretOffsetX?: number;
+        activeIndex?: number;
+        theme?: "light" | "dark";
+      }) => void,
+    ): () => void;
     onMainAction(
-      callback: (action: { kind: "import-cookie" | "open-settings" | "notified"; message?: string }) => void,
+      callback: (action: {
+        kind: "import-cookie" | "open-settings" | "notified" | "suggestion-picked";
+        message?: string;
+      }) => void,
     ): () => void;
   };
   agent: {
@@ -204,6 +268,7 @@ export interface DesktopBridgeApi {
     lookupMetadata(query: string, bookId?: string): Promise<BookMetadataSearchResult & { lookupId?: string }>;
     applyMetadata(bookId: string, lookupId: string, index: number): Promise<{ coverUnavailable: boolean }>;
     getBookCover(bookId: string): Promise<string | null>;
+    getCoverByUrl(coverUrl: string): Promise<string | null>;
     listWeReadNotebooks(): Promise<WeReadNotebookBook[]>;
     syncWeReadBooks(books: WeReadNotebookBook[]): Promise<WeReadSyncOutcome>;
     randomRecall(excludeId?: string): Promise<RecallHighlightItem | null>;
@@ -405,5 +470,49 @@ export interface DesktopBridgeApi {
     focusMain(): Promise<{ focused: boolean }>;
     onStateChanged(callback: (state: PetWindowState) => void): () => void;
     onQuickQuote(callback: (payload: PetQuickQuoteEvent) => void): () => void;
+  };
+  music: {
+    getLibrary(): Promise<StudyMusicLibrarySnapshot>;
+    importLocal(mode: "files" | "directory"): Promise<{
+      canceled: boolean;
+      addedCount: number;
+      tracks: PublicLocalAudioTrack[];
+    }>;
+    removeLocalTrack(trackId: string): Promise<{ tracks: PublicLocalAudioTrack[] }>;
+    clearLocalTracks(): Promise<{ tracks: PublicLocalAudioTrack[] }>;
+    getLocalLyrics(trackId: string): Promise<{ lines: SyncedLyricLine[]; rawLrc: string }>;
+    startNeteaseQr(): Promise<NeteaseQrStartResult>;
+    pollNeteaseQr(unikey: string): Promise<NeteaseQrPollStatus>;
+    refreshNeteaseAccount(): Promise<NeteaseAccountProfile>;
+    logoutNetease(): Promise<NeteaseAccountProfile>;
+    getNeteaseUserPlaylists(): Promise<NeteasePlaylistSummary[]>;
+    getNeteasePlaylistDetail(input: {
+      idOrUrl: string;
+      pin?: boolean;
+    }): Promise<NeteasePlaylistDetail>;
+    removePinnedNeteasePlaylist(playlistId: string): Promise<{ playlists: NeteasePlaylistSummary[] }>;
+    searchNeteaseSongs(query: string): Promise<NeteaseTrackSummary[]>;
+    getNeteaseSongUrl(songId: number): Promise<{ url: string | null; isTrial: boolean; br?: number }>;
+    getNeteaseSongLyric(songId: number): Promise<{ lines: SyncedLyricLine[]; rawLrc: string }>;
+    syncFloatingState(payload: FloatingVinylStatePayload): Promise<{ visible: boolean }>;
+    getFloatingState(): Promise<FloatingVinylStatePayload | null>;
+    sendFloatingAction(action: FloatingVinylAction): Promise<{ ok: boolean }>;
+    floatingDragStart(): void;
+    floatingDragMove(): void;
+    floatingDragEnd(): void;
+    onFloatingState(callback: (payload: FloatingVinylStatePayload) => void): () => void;
+    onFloatingAction(callback: (action: FloatingVinylAction) => void): () => void;
+  };
+  tv: {
+    getState(): Promise<StudyTvStateSnapshot>;
+    openUrl(url: string): Promise<StudyTvStateSnapshot>;
+    setBounds(bounds: StudyTvBounds): void;
+    navigate(action: "back" | "forward" | "reload" | "stop"): Promise<StudyTvStateSnapshot>;
+    setMuted(muted: boolean): Promise<StudyTvStateSnapshot>;
+    setBackgroundPlay(enabled: boolean): Promise<StudyTvStateSnapshot>;
+    powerOff(): Promise<StudyTvStateSnapshot>;
+    addChannel(input: { name?: string; url: string; subtitle?: string }): Promise<StudyTvStateSnapshot>;
+    removeChannel(id: string): Promise<StudyTvStateSnapshot>;
+    onStateChanged(callback: (snapshot: StudyTvStateSnapshot) => void): () => void;
   };
 }

@@ -1,4 +1,5 @@
 import { app, nativeTheme } from "electron";
+import type { DockContextMenuRequest } from "../../src/types/desktop/app";
 import { state, ipc, sendToAll } from "../appState";
 import { getLocalWeather } from "../services/weatherService";
 
@@ -85,6 +86,60 @@ export function registerAppIpc(): void {
         city: typeof input?.city === "string" ? input.city.slice(0, 48) : undefined,
         forceRefresh: Boolean(input?.forceRefresh),
       });
+    },
+  );
+
+  ipc.handle(
+    "app:show-dock-menu",
+    async (win, input: DockContextMenuRequest): Promise<{ action: string | null }> => {
+      if (
+        win.isDestroyed() ||
+        !state.browserMenuController ||
+        !input ||
+        !Array.isArray(input.items) ||
+        input.items.length === 0
+      ) {
+        return { action: null };
+      }
+
+      const [contentW = 1280, contentH = 800] = win.getContentSize();
+      const anchorCenterX = Number.isFinite(input.anchorCenterX)
+        ? Math.max(0, Math.min(contentW, input.anchorCenterX))
+        : contentW / 2;
+      const anchorTopY = Number.isFinite(input.anchorTopY)
+        ? Math.max(0, Math.min(contentH, input.anchorTopY))
+        : contentH - 64;
+
+      const cleanItems = input.items.slice(0, 14).map((item) => ({
+        id: String(item?.id ?? "").slice(0, 64),
+        label: typeof item?.label === "string" ? item.label.slice(0, 80) : undefined,
+        sublabel: typeof item?.sublabel === "string" ? item.sublabel.slice(0, 40) : undefined,
+        enabled: item?.enabled !== false,
+        type:
+          item?.type === "separator" || item?.type === "header"
+            ? item.type
+            : ("normal" as const),
+        tone: item?.tone === "danger" ? ("danger" as const) : ("default" as const),
+      }));
+
+      state.vinylWindowController?.setMenuOpen(true);
+      try {
+        const res = await state.browserMenuController.openDockContextMenu(
+          win,
+          anchorCenterX,
+          anchorTopY,
+          {
+            items: cleanItems,
+            theme: state.currentAppTheme,
+          },
+        );
+        if (res.action === "__quit_app__") {
+          setImmediate(() => app.quit());
+        }
+        return res;
+      } finally {
+        state.vinylWindowController?.setMenuOpen(false);
+      }
     },
   );
 }
