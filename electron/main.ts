@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, clipboard, globalShortcut, Menu, safeStorage, shell } from "electron";
+import { app, BrowserWindow, clipboard, globalShortcut, Menu, protocol, safeStorage, shell } from "electron";
 import { BridgeRejection, LocalBridgeServer } from "./agent/bridgeServer";
 import { AgentSupervisor } from "./agent/supervisor";
 import { APP_REPO_URL, buildAppMenuTemplate, type AppMenuAction } from "./appMenu";
@@ -8,9 +8,9 @@ import { BrowserMenuWindowController } from "./browser/browserMenuWindow";
 import { BrowserService } from "./browser/browserService";
 import type { BrowserSelectionActionEvent } from "./browser/selectionOverlay";
 import { DEFAULT_READING_URL } from "./browser/startPage";
-import { CardBakerService, registerCardPrivilegedSchemes } from "./cards/cardBaker";
+import { CardBakerService, PRIVILEGED_CARD_SCHEMES } from "./cards/cardBaker";
 import { exportBookToObsidian, exportDraftToObsidian } from "./export/obsidianExporter";
-import { registerStudyAudioPrivilegedSchemes, StudyMusicService } from "./music/studyMusicService";
+import { PRIVILEGED_STUDY_AUDIO_SCHEMES, StudyMusicService } from "./music/studyMusicService";
 import { VinylWindowController } from "./music/vinylWindow";
 import { StudyTvService } from "./tv/studyTvService";
 import { PetWindowController, resolvePetPreloadPath } from "./pet/petWindow";
@@ -56,9 +56,11 @@ import {
   requireObsidianVault,
 } from "./appState";
 
-// Must run synchronously before app.whenReady().
-registerCardPrivilegedSchemes();
-registerStudyAudioPrivilegedSchemes();
+// Must run synchronously ONCE before app.whenReady() (Electron only supports a single call).
+protocol.registerSchemesAsPrivileged([
+  ...PRIVILEGED_CARD_SCHEMES,
+  ...PRIVILEGED_STUDY_AUDIO_SCHEMES,
+]);
 hooks.createMainWindow = createMainWindow;
 
 function wireIpcHandlers(): void {

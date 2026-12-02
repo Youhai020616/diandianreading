@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   BookRecord,
   BrowserStateSnapshot,
@@ -12,7 +12,10 @@ import type {
 import { BrowserPane } from "./components/BrowserPane";
 import { CookieImportModal } from "./components/CookieImportModal";
 import { DiscoverView, WEREAD_SHELF_URL } from "./components/DiscoverView";
-import { BookshopLibraryView } from "./components/library3d/BookshopLibraryView";
+
+const LazyBookshopLibraryView = React.lazy(() =>
+  import("./components/library3d/BookshopLibraryView").then((m) => ({ default: m.BookshopLibraryView })),
+);
 import { useDownloadedBooks } from "./hooks/useDownloadedBooks";
 import { useAppTheme } from "./hooks/useAppTheme";
 import { useBrowserNavigation } from "./hooks/useBrowserNavigation";
@@ -1851,40 +1854,42 @@ export const App: React.FC = () => {
               </div>
 
               {activeTab === "library" && (
-                <BookshopLibraryView
-                  theme={theme}
-                  books={books}
-                  onRead={readLocalBook}
-                  onOpenNotesBook={(bookId) => {
-                    setSelectedBookId(bookId);
-                    setLibraryMode("shelf");
-                    setActiveTab("notes");
-                  }}
-                  onAskBook={(title, author) => {
-                    setPendingPrompt({
-                      text: `我想聊聊《${title}》${author ? `（${author}）` : ""}，请结合我本地的阅读笔记或这本书的核心脉络，给我一个值得深入思考的切入点。`,
-                    });
-                    setAiOpen(true);
-                  }}
-                  files={downloadFiles ?? []}
-                  loading={downloadsLoading}
-                  error={downloadError}
-                  onRefresh={refreshDownloads}
-                  onDiscover={() => setActiveTab("discover")}
-                  onSearchInDiscover={(q) => {
-                    setDiscoverSearchRequest((prev) => ({ query: q, seq: (prev?.seq ?? 0) + 1 }));
-                    setActiveTab("discover");
-                  }}
-                  onOpenHistoryImport={() => setHistoryImportOpen(true)}
-                  imports={weReadImports}
-                  onImport={importDownloadedToWeRead}
-                  onOpenWeReadShelf={() => void handleOpenBrowserUrl(WEREAD_SHELF_URL)}
-                  onOpenConnections={() => {
-                    setRouterInitialSection("router");
-                    openWorkspaceTab("router");
-                  }}
-                  onNotify={notify}
-                />
+                <Suspense fallback={null}>
+                  <LazyBookshopLibraryView
+                    theme={theme}
+                    books={books}
+                    onRead={readLocalBook}
+                    onOpenNotesBook={(bookId) => {
+                      setSelectedBookId(bookId);
+                      setLibraryMode("shelf");
+                      setActiveTab("notes");
+                    }}
+                    onAskBook={(title, author) => {
+                      setPendingPrompt({
+                        text: `我想聊聊《${title}》${author ? `（${author}）` : ""}，请结合我本地的阅读笔记或这本书的核心脉络，给我一个值得深入思考的切入点。`,
+                      });
+                      setAiOpen(true);
+                    }}
+                    files={downloadFiles ?? []}
+                    loading={downloadsLoading}
+                    error={downloadError}
+                    onRefresh={refreshDownloads}
+                    onDiscover={() => setActiveTab("discover")}
+                    onSearchInDiscover={(q) => {
+                      setDiscoverSearchRequest((prev) => ({ query: q, seq: (prev?.seq ?? 0) + 1 }));
+                      setActiveTab("discover");
+                    }}
+                    onOpenHistoryImport={() => setHistoryImportOpen(true)}
+                    imports={weReadImports}
+                    onImport={importDownloadedToWeRead}
+                    onOpenWeReadShelf={() => void handleOpenBrowserUrl(WEREAD_SHELF_URL)}
+                    onOpenConnections={() => {
+                      setRouterInitialSection("router");
+                      openWorkspaceTab("router");
+                    }}
+                    onNotify={notify}
+                  />
+                </Suspense>
               )}
 
               {activeTab === "notes" && (

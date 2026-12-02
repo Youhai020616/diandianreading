@@ -22,7 +22,7 @@ import {
 
 export const STUDY_AUDIO_SCHEME = "study-audio";
 
-const PRIVILEGED_STUDY_AUDIO_SCHEMES: CustomScheme[] = [
+export const PRIVILEGED_STUDY_AUDIO_SCHEMES: CustomScheme[] = [
   {
     scheme: STUDY_AUDIO_SCHEME,
     privileges: {
