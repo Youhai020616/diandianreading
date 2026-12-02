@@ -314,6 +314,7 @@ body.is-dragging-pane * {
   flex-shrink: 0;
 }
 
+.macos-dock-home-btn,
 .macos-dock-rail-btn,
 .macos-dock-item {
   position: relative;
@@ -351,8 +352,21 @@ body.is-dragging-pane * {
 }
 
 .macos-dock-item.is-open .macos-dock-tile,
-.macos-dock-rail-btn.is-open .macos-dock-tile {
+.macos-dock-rail-btn.is-open .macos-dock-tile,
+.macos-dock-home-btn.is-open .macos-dock-tile {
   border-color: rgba(59, 118, 246, 0.16);
+}
+
+.macos-dock-tile.kind-home {
+  color: #c26d16;
+  background: linear-gradient(180deg, #fffdf8 0%, #f9f3e7 100%);
+}
+
+.macos-dock-home-btn.is-open .macos-dock-tile.kind-home {
+  border-color: rgba(217, 119, 6, 0.28);
+  box-shadow:
+    0 3px 10px rgba(217, 119, 6, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
 }
 
 .macos-dock-tile.kind-ai {
@@ -401,14 +415,22 @@ body.is-dragging-pane * {
 }
 
 .macos-dock-item:hover .macos-dock-tooltip,
-.macos-dock-rail-btn:hover .macos-dock-tooltip {
+.macos-dock-rail-btn:hover .macos-dock-tooltip,
+.macos-dock-home-btn:hover .macos-dock-tooltip {
   opacity: 1;
   transform: translate3d(-50%, 0, 0) scale(1);
 }
 
+/* Hide hover tooltips immediately while a macOS Dock right-click callout popover is open */
+.workspace-dock-float.has-context-menu .macos-dock-tooltip {
+  opacity: 0 !important;
+  transform: translate3d(-50%, 4px, 0) scale(0.95) !important;
+}
+
 /* Calm hover feedback without popping icons out of the Dock capsule */
 .macos-dock-item:hover .macos-dock-tile,
-.macos-dock-rail-btn:hover .macos-dock-tile {
+.macos-dock-rail-btn:hover .macos-dock-tile,
+.macos-dock-home-btn:hover .macos-dock-tile {
   background: linear-gradient(180deg, #ffffff 0%, #eef4ff 100%);
   border-color: rgba(59, 118, 246, 0.28);
   box-shadow:
@@ -416,8 +438,17 @@ body.is-dragging-pane * {
     inset 0 1px 0 rgba(255, 255, 255, 1);
 }
 
+.macos-dock-home-btn:hover .macos-dock-tile.kind-home {
+  background: linear-gradient(180deg, #fffdf9 0%, #fef3dc 100%);
+  border-color: rgba(217, 119, 6, 0.36);
+  box-shadow:
+    0 4px 12px rgba(217, 119, 6, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
 .macos-dock-item:active .macos-dock-tile,
-.macos-dock-rail-btn:active .macos-dock-tile {
+.macos-dock-rail-btn:active .macos-dock-tile,
+.macos-dock-home-btn:active .macos-dock-tile {
   filter: brightness(0.95);
 }
 
@@ -522,12 +553,24 @@ body.is-dragging-pane * {
 }
 
 :root[data-theme="dark"] .macos-dock-item:hover .macos-dock-tile,
-:root[data-theme="dark"] .macos-dock-rail-btn:hover .macos-dock-tile {
+:root[data-theme="dark"] .macos-dock-rail-btn:hover .macos-dock-tile,
+:root[data-theme="dark"] .macos-dock-home-btn:hover .macos-dock-tile {
   background: linear-gradient(180deg, #37445a 0%, #263144 100%);
   border-color: rgba(124, 176, 255, 0.34);
   box-shadow:
     0 4px 14px rgba(0, 0, 0, 0.44),
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+:root[data-theme="dark"] .macos-dock-tile.kind-home {
+  color: #fbbf24;
+  background: linear-gradient(180deg, #342f28 0%, #232229 100%);
+}
+
+:root[data-theme="dark"] .macos-dock-home-btn.is-open .macos-dock-tile.kind-home,
+:root[data-theme="dark"] .macos-dock-home-btn:hover .macos-dock-tile.kind-home {
+  background: linear-gradient(180deg, #42382b 0%, #2b272a 100%);
+  border-color: rgba(251, 191, 36, 0.38);
 }
 
 :root[data-theme="dark"] .macos-dock-dot {

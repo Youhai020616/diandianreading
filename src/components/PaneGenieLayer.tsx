@@ -260,10 +260,12 @@ export const PaneGenieLayer: React.FC<PaneGenieLayerProps> = ({ flights, onCompl
     let cancelled = false;
     let rafId = 0;
     let lastNow: number | null = null;
+    const startedAtMap = new Map<number, number>();
 
     const tick = (now: number) => {
       if (cancelled) return;
-      // Clamp per-frame delta to <= 32ms so any synchronous React mount never teleports or skips the Genie curve
+      // Clamp per-frame delta to <= 32ms so minor hitches never skip the curve, while capping total wall-clock
+      // duration so a Genie flight can NEVER freeze or get permanently stuck!
       const dt = lastNow === null ? 0 : Math.min(32, Math.max(0, now - lastNow));
       lastNow = now;
 
@@ -272,9 +274,11 @@ export const PaneGenieLayer: React.FC<PaneGenieLayerProps> = ({ flights, onCompl
 
       const completed: PaneGenieFlight[] = [];
       for (const flight of flights) {
+        if (!startedAtMap.has(flight.id)) startedAtMap.set(flight.id, now);
+        const wallElapsed = now - (startedAtMap.get(flight.id) ?? now);
         const nextElapsed = (elapsedMsRef.current.get(flight.id) ?? 0) + dt;
         elapsedMsRef.current.set(flight.id, nextElapsed);
-        const t = clamp01(nextElapsed / GENIE_DURATION_MS);
+        const t = wallElapsed >= GENIE_DURATION_MS + 180 ? 1 : clamp01(nextElapsed / GENIE_DURATION_MS);
         drawGenieFrame(ctx, flight, t);
         if (t >= 1) {
           completed.push(flight);

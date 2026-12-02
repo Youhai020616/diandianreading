@@ -24,8 +24,17 @@ import {
   buildStartPageUrl,
   DEFAULT_READING_URL,
   isStartPageUrl,
+  START_PAGE_SIGNAL_PREFIX,
   START_PAGE_TITLE,
 } from "./startPage";
+import {
+  DEFAULT_SEARCH_ENGINE_ID,
+  fetchRemoteSearchSuggestions,
+  getSearchEngine,
+  mergeOmniboxSuggestions,
+  type OmniboxSuggestionItem,
+  type SearchEngineId,
+} from "./searchEngines";
 import { normalizeAllowedWebUrl } from "./urlPolicy";
 import { TabRevealGate } from "./tabReveal";
 
@@ -56,6 +65,7 @@ export interface BrowserStateSnapshot {
   suppressed: boolean;
   activeAccountId: string;
   activeTabId: string | null;
+  searchEngineId: SearchEngineId;
   accounts: BrowserAccount[];
   tabs: BrowserTabSummary[];
 }
@@ -111,6 +121,7 @@ export class BrowserService {
   private readonly tabs = new Map<string, InternalTab>();
   private activeAccountId = DEFAULT_ACCOUNT_ID;
   private activeTabId: string | null = null;
+  private searchEngineId: SearchEngineId = DEFAULT_SEARCH_ENGINE_ID;
   private attachedView: WebContentsView | null = null;
   private visible = true;
   private suppressed = false;
@@ -171,6 +182,7 @@ export class BrowserService {
       suppressed: this.suppressed,
       activeAccountId: this.activeAccountId,
       activeTabId: this.activeTabId,
+      searchEngineId: this.searchEngineId,
       accounts: [...this.accounts.values()],
       tabs,
     };
@@ -226,7 +238,7 @@ export class BrowserService {
 
   async openUrl(rawUrl?: string, options: { newTab?: boolean } = {}): Promise<BrowserStateSnapshot> {
     this.loadAccountsOnce();
-    const targetUrl = rawUrl ? normalizeAllowedWebUrl(rawUrl) : buildStartPageUrl();
+    const targetUrl = rawUrl ? normalizeAllowedWebUrl(rawUrl) : buildStartPageUrl(this.searchEngineId);
     const active = this.getActiveTab();
     if (!active || options.newTab) {
       const created = this.createTab(this.activeAccountId, targetUrl);
@@ -272,7 +284,7 @@ export class BrowserService {
     else if (action === "forward" && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
     else if (action === "reload") wc.reload();
     else if (action === "stop") wc.stop();
-    else if (action === "home") await wc.loadURL(buildStartPageUrl()).catch(() => undefined);
+    else if (action === "home") await wc.loadURL(buildStartPageUrl(this.searchEngineId)).catch(() => undefined);
     else if (action === "weread") await wc.loadURL(DEFAULT_READING_URL).catch(() => undefined);
     this.pushState();
     return this.getState();
@@ -307,12 +319,48 @@ export class BrowserService {
         this.activeAccountId = fallback.accountId;
         this.activateTab(fallback.id);
       } else {
-        const fresh = this.createTab(this.activeAccountId, buildStartPageUrl());
+        const fresh = this.createTab(this.activeAccountId, buildStartPageUrl(this.searchEngineId));
         this.activateTab(fresh.id);
       }
     }
     this.pushState();
     return this.getState();
+  }
+
+  getSearchEngineId(): SearchEngineId {
+    this.loadAccountsOnce();
+    return this.searchEngineId;
+  }
+
+  setSearchEngineId(engineId: string): BrowserStateSnapshot {
+    this.loadAccountsOnce();
+    const next = getSearchEngine(engineId).id;
+    if (next !== this.searchEngineId) {
+      this.searchEngineId = next;
+      this.savePreferences();
+    }
+    for (const tab of this.tabs.values()) {
+      if (tab.view.webContents.isDestroyed()) continue;
+      const currentUrl = tab.view.webContents.getURL() || tab.url;
+      if (isStartPageUrl(currentUrl)) {
+        void tab.view.webContents
+          .executeJavaScript(
+            `window.__diandianSetEngine && window.__diandianSetEngine(${JSON.stringify(this.searchEngineId)})`,
+            true,
+          )
+          .catch(() => undefined);
+      }
+    }
+    this.pushState();
+    return this.getState();
+  }
+
+  async getOmniboxSuggestions(raw: string, engineId?: string): Promise<OmniboxSuggestionItem[]> {
+    this.loadAccountsOnce();
+    const targetEngine = getSearchEngine(engineId ?? this.searchEngineId).id;
+    const ses = session.fromPartition(`persist:reading-browser-${this.activeAccountId}`);
+    const remote = await fetchRemoteSearchSuggestions(raw, targetEngine, (url, init) => ses.fetch(url, init));
+    return mergeOmniboxSuggestions(raw, targetEngine, remote);
   }
 
   addAccount(label: string): BrowserStateSnapshot {
@@ -754,16 +802,70 @@ export class BrowserService {
       }
     });
     const tabNonce = crypto.randomBytes(12).toString("hex");
-    const injectSelectionBar = () => {
+    const onTabFinishedLoad = () => {
       if (wc.isDestroyed()) return;
       const currentUrl = wc.getURL();
+      if (isStartPageUrl(currentUrl)) {
+        void wc
+          .executeJavaScript(
+            `window.__diandianInitStartPage && window.__diandianInitStartPage(${JSON.stringify(tabNonce)}, ${JSON.stringify(this.searchEngineId)})`,
+            true,
+          )
+          .catch(() => undefined);
+        return;
+      }
       if (!/^https?:\/\//i.test(currentUrl)) return;
       void wc.executeJavaScript(buildSelectionToolbarScript(tabNonce), true).catch(() => undefined);
     };
 
-    wc.on("did-finish-load", injectSelectionBar);
+    wc.on("did-finish-load", onTabFinishedLoad);
     wc.on("console-message", (details) => {
       const msg = typeof details?.message === "string" ? details.message : "";
+      if (msg.startsWith(START_PAGE_SIGNAL_PREFIX)) {
+        if (!isStartPageUrl(wc.getURL() || record.url)) return;
+        const rest = msg.slice(START_PAGE_SIGNAL_PREFIX.length);
+        const expectedPrefix = `${tabNonce}:`;
+        if (!rest.startsWith(expectedPrefix)) return;
+        const body = rest.slice(expectedPrefix.length);
+        if (body.startsWith("engine:")) {
+          const nextId = body.slice("engine:".length).trim();
+          this.setSearchEngineId(nextId);
+          return;
+        }
+        if (body.startsWith("open:")) {
+          try {
+            const target = decodeURIComponent(body.slice("open:".length));
+            void this.openUrl(target, { newTab: false }).catch(() => undefined);
+          } catch {
+            // Ignore malformed encoded URL.
+          }
+          return;
+        }
+        if (body.startsWith("suggest:")) {
+          const parts = body.slice("suggest:".length).split(":");
+          const seq = Number(parts[0]);
+          const eng = parts[1] ?? this.searchEngineId;
+          const encodedQuery = parts.slice(2).join(":");
+          if (!Number.isFinite(seq) || !encodedQuery) return;
+          let query = "";
+          try {
+            query = decodeURIComponent(encodedQuery);
+          } catch {
+            return;
+          }
+          void this.getOmniboxSuggestions(query, eng)
+            .then((items) => {
+              if (wc.isDestroyed() || !isStartPageUrl(wc.getURL() || record.url)) return;
+              return wc.executeJavaScript(
+                `window.__diandianOnSuggestions && window.__diandianOnSuggestions(${Math.trunc(seq)}, ${JSON.stringify(items)})`,
+                true,
+              );
+            })
+            .catch(() => undefined);
+          return;
+        }
+        return;
+      }
       if (!msg.startsWith(SELECTION_SIGNAL_PREFIX)) return;
       const rest = msg.slice(SELECTION_SIGNAL_PREFIX.length);
       const expectedPrefix = `${tabNonce}:`;
@@ -902,9 +1004,23 @@ export class BrowserService {
     return path.join(this.userDataDir, "browser", "accounts.json");
   }
 
+  private preferencesFilePath(): string {
+    return path.join(this.userDataDir, "browser", "preferences.json");
+  }
+
   private loadAccountsOnce(): void {
     if (this.accountsLoaded) return;
     this.accountsLoaded = true;
+    try {
+      const prefs = JSON.parse(fs.readFileSync(this.preferencesFilePath(), "utf8")) as {
+        searchEngineId?: unknown;
+      };
+      this.searchEngineId = getSearchEngine(
+        typeof prefs.searchEngineId === "string" ? prefs.searchEngineId : undefined,
+      ).id;
+    } catch {
+      this.searchEngineId = DEFAULT_SEARCH_ENGINE_ID;
+    }
     try {
       const parsed = JSON.parse(fs.readFileSync(this.accountsFilePath(), "utf8")) as {
         accounts?: BrowserAccount[];
@@ -931,6 +1047,13 @@ export class BrowserService {
     writeJsonAtomic(this.accountsFilePath(), {
       version: 1,
       accounts: [...this.accounts.values()],
+    });
+  }
+
+  private savePreferences(): void {
+    writeJsonAtomic(this.preferencesFilePath(), {
+      version: 1,
+      searchEngineId: this.searchEngineId,
     });
   }
 

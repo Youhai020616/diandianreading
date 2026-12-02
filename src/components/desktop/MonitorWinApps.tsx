@@ -1,4 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  getBrowserSearchEngine,
+  loadBrowserSearchEngineId,
+  resolveBrowserOmniboxInput,
+  subscribeBrowserSearchEngine,
+  type BrowserSearchEngineId,
+} from "../../app/browserOmnibox";
 import { EpubSurface, type EpubSurfaceHandle } from "../../reader/EpubSurface";
 import { resolveReaderColors } from "../../reader/themes";
 import type { ReaderAppearance } from "../../reader/types";
@@ -47,6 +54,10 @@ export const WinBrowserApp: React.FC<WinBrowserAppProps> = ({ active, onOpenExte
 
   const [browserState, setBrowserState] = useState<BrowserStateSnapshot | null>(null);
   const [urlInput, setUrlInput] = useState("https://weread.qq.com/");
+  const [searchEngineId, setSearchEngineId] = useState<BrowserSearchEngineId>(() => loadBrowserSearchEngineId());
+  const activeEngine = getBrowserSearchEngine(searchEngineId);
+
+  useEffect(() => subscribeBrowserSearchEngine(setSearchEngineId), []);
 
   useEffect(() => {
     let alive = true;
@@ -141,11 +152,14 @@ export const WinBrowserApp: React.FC<WinBrowserAppProps> = ({ active, onOpenExte
   }, [browserState]);
 
   const navigateUrl = (raw: string) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    setUrlInput(normalized);
-    void window.diandian.browser.openUrl(normalized, false).catch(() => undefined);
+    try {
+      const resolved = resolveBrowserOmniboxInput(raw, searchEngineId);
+      if (!resolved) return;
+      setUrlInput(resolved.url);
+      void window.diandian.browser.openUrl(resolved.url, false).catch(() => undefined);
+    } catch {
+      // Ignore disallowed non-HTTP schemes in monitor mini-browser.
+    }
   };
 
   return (
@@ -191,8 +205,10 @@ export const WinBrowserApp: React.FC<WinBrowserAppProps> = ({ active, onOpenExte
             type="text"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="输入网址（如 weread.qq.com）…"
+            onFocus={(e) => e.currentTarget.select()}
+            placeholder={`用${activeEngine.shortLabel}搜索，或输入网址…`}
             className="win10-browser-url-input"
+            spellCheck={false}
           />
         </form>
 

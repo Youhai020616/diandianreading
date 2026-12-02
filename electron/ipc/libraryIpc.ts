@@ -214,6 +214,11 @@ export function registerLibraryIpc(): void {
     return coverUrl ? state.bookCovers.get(coverUrl) : null;
   });
 
+  ipc.handle("library:get-cover-by-url", (_win, coverUrl: string) => {
+    if (typeof coverUrl !== "string" || !coverUrl.trim()) return null;
+    return state.bookCovers.get(coverUrl.trim());
+  });
+
   ipc.handle("library:weread-list-notebooks", async () => {
     if (!state.browserService) throw new Error("内置浏览器未就绪");
     const cookies = await state.browserService.exportCookiesForOrigin("https://weread.qq.com");

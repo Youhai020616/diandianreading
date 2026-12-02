@@ -32,6 +32,7 @@ interface DiscoverViewProps {
   onEnsureBrowserOpen: () => void;
   onOpenRouterSettings: () => void;
   onRequestWeReadAuth?: (req: WeReadAuthRequest) => void;
+  externalSearchRequest?: { query: string; seq: number } | null;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
 }
 
@@ -45,6 +46,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onEnsureBrowserOpen,
   onOpenRouterSettings,
   onRequestWeReadAuth,
+  externalSearchRequest = null,
   onNotify,
 }) => {
   // Connection status
@@ -251,6 +253,17 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     },
     [formatFilter, sortOrder, recentQueries, onNotify],
   );
+
+  const lastExternalSearchSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!externalSearchRequest) return;
+    if (lastExternalSearchSeqRef.current === externalSearchRequest.seq) return;
+    lastExternalSearchSeqRef.current = externalSearchRequest.seq;
+    const trimmed = externalSearchRequest.query.trim();
+    if (trimmed) {
+      void runSearch(trimmed);
+    }
+  }, [externalSearchRequest, runSearch]);
 
   const handleClearInput = () => {
     setQueryInput("");

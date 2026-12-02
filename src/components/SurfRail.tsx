@@ -3,6 +3,7 @@ import type { BrowserStateSnapshot, DownloadedBookFile, NotebookRecord } from ".
 import { isStartPageTabUrl, QUICK_WEB_LINKS, tabMatchesSite, type QuickWebLink, type StudioTab } from "../app/workspace";
 import type { usePaneDrag } from "../hooks/usePaneDrag";
 import { IconBookOpen, IconClose, IconPaw, IconPlus, IconSettings, SiteBrandIcon } from "./Icons";
+import { SurfRailMiniVinyl } from "./SurfRailMiniVinyl";
 import brandLogoUrl from "../assets/brand/logo-small.svg";
 
 export interface SurfRailNavItem {
@@ -38,6 +39,7 @@ interface SurfRailProps {
   onNewBrowserTab(): void;
   onOpenQuickSite(site: QuickWebLink): void;
   petVisible: boolean;
+  inStudyRoom: boolean;
   onTogglePet(): void;
   onOpenModelSettings(): void;
 }
@@ -46,7 +48,7 @@ interface SurfRailProps {
 export const SurfRail: React.FC<SurfRailProps> = ({
   width, drag, onResetWidth, navItems, activeTab, onOpenTab, notebooks, activeNotebookId, onSelectNotebook,
   onCreateNotebook, readerTabs, currentReaderPath, onReadBook, onCloseReaderTab, browserState, currentBrowserTabId,
-  onSelectBrowserTab, onCloseBrowserTab, onNewBrowserTab, onOpenQuickSite, petVisible, onTogglePet, onOpenModelSettings,
+  onSelectBrowserTab, onCloseBrowserTab, onNewBrowserTab, onOpenQuickSite, petVisible, inStudyRoom, onTogglePet, onOpenModelSettings,
 }) => {
   const [creatingNotebook, setCreatingNotebook] = useState(false);
   const [newNotebookName, setNewNotebookName] = useState("");
@@ -237,6 +239,8 @@ export const SurfRail: React.FC<SurfRailProps> = ({
             })}
           </div>
         </div>
+
+        <SurfRailMiniVinyl inStudyRoom={inStudyRoom} />
 
         <div className="surf-rail-footer">
           <button

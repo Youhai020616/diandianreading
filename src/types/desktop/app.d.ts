@@ -60,3 +60,18 @@ export interface LocalWeatherSnapshot {
   sunset?: string;
   fetchedAt: number;
 }
+
+export interface DockContextMenuItem {
+  id: string;
+  label?: string;
+  sublabel?: string;
+  enabled?: boolean;
+  type?: "normal" | "separator" | "header";
+  tone?: "default" | "danger";
+}
+
+export interface DockContextMenuRequest {
+  anchorCenterX: number;
+  anchorTopY: number;
+  items: DockContextMenuItem[];
+}

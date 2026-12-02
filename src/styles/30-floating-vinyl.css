@@ -1,0 +1,963 @@
+/* ==================== Floating Corner Vinyl Disc + Rail Mini Vinyl + Dock Disc ==================== */
+
+@keyframes floating-vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes floating-vinyl-pulse {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+}
+
+/* ---------- 1. Standalone Transparent Floating Corner Vinyl Window (#mini-vinyl) ---------- */
+
+.fvinyl-stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: visible;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+}
+
+.fvinyl-disc-anchor {
+  position: absolute;
+  top: 24px;
+  width: 66px;
+  height: 66px;
+  z-index: 4;
+  cursor: grab;
+  outline: none;
+}
+
+.fvinyl-disc-anchor.dir-left {
+  right: 24px;
+}
+
+.fvinyl-disc-anchor.dir-right {
+  left: 24px;
+}
+
+.fvinyl-stage.is-dragging .fvinyl-disc-anchor {
+  cursor: grabbing;
+}
+
+.fvinyl-platter {
+  position: relative;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.98), rgba(236, 242, 252, 0.96));
+  box-shadow:
+    0 5px 14px rgba(15, 23, 42, 0.18),
+    0 1px 4px rgba(15, 23, 42, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  transition: box-shadow 0.2s ease;
+}
+
+.fvinyl-stage.is-dark .fvinyl-platter {
+  background: radial-gradient(circle at 35% 30%, #2b3448, #151b28);
+  box-shadow:
+    0 6px 15px rgba(0, 0, 0, 0.48),
+    0 0 0 1px rgba(246, 198, 120, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.fvinyl-disc-anchor:hover .fvinyl-platter {
+  box-shadow:
+    0 6px 16px rgba(15, 23, 42, 0.22),
+    0 0 0 1.5px rgba(217, 130, 43, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.fvinyl-stage.is-dark .fvinyl-disc-anchor:hover .fvinyl-platter {
+  box-shadow:
+    0 7px 16px rgba(0, 0, 0, 0.56),
+    0 0 0 1.5px rgba(243, 184, 99, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+.fvinyl-progress-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.fvinyl-ring-track {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.24);
+  stroke-width: 2.2;
+}
+
+.fvinyl-stage.is-dark .fvinyl-ring-track {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+
+.fvinyl-ring-fill {
+  fill: none;
+  stroke: #d9822b;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.45s linear;
+}
+
+.fvinyl-stage.is-dark .fvinyl-ring-fill {
+  stroke: #f3b863;
+}
+
+.fvinyl-record {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 50%, #1c1a19 0%, #111011 45%, #23201e 72%, #0e0d0e 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  will-change: transform;
+  backface-visibility: hidden;
+  transform-origin: 50% 50%;
+  animation: floating-vinyl-spin 11s linear infinite;
+  animation-play-state: paused;
+}
+
+.fvinyl-record.is-spinning {
+  animation-play-state: running;
+}
+
+.fvinyl-grooves {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: repeating-radial-gradient(
+    circle at center,
+    rgba(255, 255, 255, 0.08) 0px,
+    rgba(255, 255, 255, 0.08) 0.7px,
+    transparent 0.7px,
+    transparent 2.4px
+  );
+  opacity: 0.7;
+}
+
+.fvinyl-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 28deg,
+    transparent 0deg,
+    rgba(255, 245, 224, 0.19) 34deg,
+    transparent 74deg,
+    transparent 185deg,
+    rgba(255, 245, 224, 0.15) 216deg,
+    transparent 255deg
+  );
+}
+
+.fvinyl-label {
+  position: absolute;
+  inset: 16px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 35% 30%, #f7cb7f 0%, #d4893b 70%, #9b5a1e 100%);
+  box-shadow:
+    0 0 0 1px rgba(255, 232, 186, 0.42),
+    inset 0 1px 2px rgba(255, 255, 255, 0.35);
+}
+
+.fvinyl-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.fvinyl-label-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: #3d2108;
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.fvinyl-spindle {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff, #cbd5e1 65%, #475569);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.45);
+}
+
+/* Miniature Articulated Brass Tonearm */
+.fvinyl-tonearm {
+  position: absolute;
+  top: -1px;
+  right: -2px;
+  width: 16px;
+  height: 30px;
+  transform-origin: 10px 6px;
+  transform: rotate(3deg);
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.fvinyl-tonearm.is-engaged {
+  transform: rotate(25deg);
+}
+
+.fvinyl-arm-pivot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fbe0a4, #c58835 72%, #6d4714);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.fvinyl-arm-rod {
+  position: absolute;
+  top: 7px;
+  right: 5.5px;
+  width: 2.2px;
+  height: 17px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #fae2ad, #c48732);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.fvinyl-arm-head {
+  position: absolute;
+  top: 22px;
+  right: 3.4px;
+  width: 6.2px;
+  height: 8px;
+  border-radius: 2px 2px 3px 3px;
+  background: linear-gradient(180deg, #3c2a1b, #1d140c);
+  border: 0.8px solid rgba(246, 206, 134, 0.65);
+  transform: rotate(12deg);
+}
+
+.fvinyl-ambient-badge {
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #7dd3fc, #0284c7);
+  border: 1.8px solid rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 4px rgba(2, 132, 199, 0.45);
+  z-index: 6;
+  animation: floating-vinyl-pulse 2.2s ease-in-out infinite;
+}
+
+.fvinyl-stage.is-dark .fvinyl-ambient-badge {
+  border-color: #161d2b;
+}
+
+/* Hover-Expanding Frosted Glass Control Capsule (82px tall inside 114px window = zero lyric or shadow clipping) */
+.fvinyl-capsule {
+  position: absolute;
+  top: 16px;
+  height: 82px;
+  width: 352px;
+  border-radius: 41px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: rgba(250, 252, 255, 0.94);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 6px 14px rgba(15, 23, 42, 0.14),
+    0 1px 4px rgba(30, 64, 175, 0.07),
+    0 0 0 0.5px rgba(59, 118, 246, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+  color: #172338;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.16s ease;
+}
+
+.fvinyl-stage.is-dark .fvinyl-capsule {
+  background: rgba(18, 24, 37, 0.94);
+  border-color: rgba(246, 198, 120, 0.24);
+  box-shadow:
+    0 7px 15px rgba(0, 0, 0, 0.48),
+    0 0 0 0.5px rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f3f6fc;
+}
+
+.fvinyl-capsule.dir-left {
+  right: 16px;
+  padding: 9px 88px 9px 20px;
+  transform-origin: right center;
+  transform: translate3d(16px, 0, 0) scaleX(0.92);
+}
+
+.fvinyl-capsule.dir-right {
+  left: 16px;
+  padding: 9px 20px 9px 88px;
+  transform-origin: left center;
+  transform: translate3d(-16px, 0, 0) scaleX(0.92);
+}
+
+.fvinyl-capsule.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scaleX(1);
+}
+
+.fvinyl-cap-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 20px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.fvinyl-cap-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fvinyl-cap-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.55);
+  flex-shrink: 0;
+}
+
+.fvinyl-cap-dot.is-live {
+  background: #d9822b;
+  box-shadow: 0 0 0 3px rgba(217, 130, 43, 0.2);
+}
+
+.fvinyl-cap-title {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fvinyl-cap-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #9a5a18;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.fvinyl-stage.is-dark .fvinyl-cap-badge {
+  color: #f3c476;
+  background: rgba(243, 196, 118, 0.15);
+}
+
+.fvinyl-cap-util {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.fvinyl-icon-btn {
+  width: 21px;
+  height: 21px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #5b6d8a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.fvinyl-icon-btn:hover {
+  background: rgba(59, 118, 246, 0.12);
+  color: #2563eb;
+}
+
+.fvinyl-stage.is-dark .fvinyl-icon-btn {
+  color: #9baac4;
+}
+
+.fvinyl-stage.is-dark .fvinyl-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+
+.fvinyl-cap-sub {
+  font-size: 11px;
+  height: 18px;
+  line-height: 18px;
+  flex-shrink: 0;
+  color: #607290;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fvinyl-cap-sub.is-lyric {
+  color: #b46317;
+  font-weight: 500;
+}
+
+.fvinyl-stage.is-dark .fvinyl-cap-sub {
+  color: #95a4be;
+}
+
+.fvinyl-stage.is-dark .fvinyl-cap-sub.is-lyric {
+  color: #f3c273;
+}
+
+.fvinyl-cap-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 23px;
+  flex-shrink: 0;
+}
+
+.fvinyl-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.fvinyl-ctrl-btn,
+.fvinyl-play-btn {
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, transform 0.12s ease, color 0.14s ease;
+}
+
+.fvinyl-ctrl-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: transparent;
+  color: #415575;
+  font-size: 10.5px;
+}
+
+.fvinyl-ctrl-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: #16243d;
+}
+
+.fvinyl-stage.is-dark .fvinyl-ctrl-btn {
+  color: #c7d2e5;
+}
+
+.fvinyl-stage.is-dark .fvinyl-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.fvinyl-play-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #e5983d, #c66f18);
+  color: #fffdf8;
+  font-size: 9.5px;
+  box-shadow: 0 2px 6px rgba(198, 111, 24, 0.34);
+}
+
+.fvinyl-play-btn:hover {
+  transform: scale(1.06);
+  filter: brightness(1.05);
+}
+
+.fvinyl-play-btn:active {
+  transform: scale(0.95);
+}
+
+.fvinyl-amb-pill {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(59, 118, 246, 0.18);
+  background: rgba(255, 255, 255, 0.62);
+  color: #4c6282;
+  font-size: 10px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.fvinyl-amb-pill:hover {
+  background: rgba(255, 255, 255, 0.94);
+  color: #1d4ed8;
+}
+
+.fvinyl-amb-pill.active {
+  border-color: rgba(14, 165, 233, 0.42);
+  background: rgba(14, 165, 233, 0.14);
+  color: #0369a1;
+}
+
+.fvinyl-stage.is-dark .fvinyl-amb-pill {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #a9b8d0;
+}
+
+.fvinyl-stage.is-dark .fvinyl-amb-pill.active {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.fvinyl-amb-wave {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.72;
+}
+
+.fvinyl-time {
+  margin-left: auto;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: #7889a6;
+  white-space: nowrap;
+}
+
+.fvinyl-stage.is-dark .fvinyl-time {
+  color: #7f91af;
+}
+
+/* ---------- 2. Left Sidebar Mini Vinyl Bar (SurfRailMiniVinyl) ---------- */
+
+.surf-vinyl-idle {
+  margin: 6px 2px 6px;
+  padding: 4px 5px 4px 6px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(59, 118, 246, 0.13);
+  -webkit-app-region: no-drag;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.surf-vinyl-idle:hover {
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(217, 130, 43, 0.28);
+}
+
+.surf-vinyl-idle-main {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #364b6e;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.surf-vinyl-idle-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.surf-vinyl-card {
+  margin: 6px 2px 7px;
+  padding: 6px 7px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, rgba(244, 248, 255, 0.76) 100%);
+  border: 1px solid rgba(59, 118, 246, 0.16);
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  -webkit-app-region: no-drag;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.surf-vinyl-card.is-active {
+  border-color: rgba(217, 130, 43, 0.34);
+  box-shadow:
+    0 3px 10px rgba(217, 130, 43, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+.surf-vinyl-disc-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.surf-vinyl-mini-disc {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: radial-gradient(circle at center, #252220 0%, #111011 55%, #272320 78%, #100f10 100%);
+  box-shadow:
+    0 2px 5px rgba(15, 23, 42, 0.22),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  animation: floating-vinyl-spin 10s linear infinite;
+  animation-play-state: paused;
+}
+
+.surf-vinyl-mini-disc.is-idle {
+  width: 22px;
+  height: 22px;
+}
+
+.surf-vinyl-mini-disc.is-spinning {
+  animation-play-state: running;
+}
+
+.surf-vinyl-mini-cover {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.surf-vinyl-mini-core {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #f7cb7f, #c87924);
+  display: block;
+}
+
+.surf-vinyl-mini-disc.is-idle .surf-vinyl-mini-core {
+  width: 8px;
+  height: 8px;
+}
+
+.surf-vinyl-mini-spindle {
+  position: absolute;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: #f8fafc;
+}
+
+.surf-vinyl-meta {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.surf-vinyl-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #1b2b44;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.surf-vinyl-sub {
+  font-size: 10px;
+  color: #5e7291;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.surf-vinyl-sub.is-lyric {
+  color: #b86214;
+}
+
+.surf-vinyl-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.surf-vinyl-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #465b7d;
+  font-size: 9.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.surf-vinyl-btn:hover {
+  background: rgba(59, 118, 246, 0.12);
+  color: #1e40af;
+}
+
+.surf-vinyl-btn.is-play {
+  background: rgba(217, 130, 43, 0.14);
+  color: #b45309;
+}
+
+.surf-vinyl-btn.is-play:hover,
+.surf-vinyl-btn.is-play.is-playing {
+  background: linear-gradient(180deg, #e5983d, #c66f18);
+  color: #fffdf8;
+}
+
+.surf-vinyl-btn.is-float-toggle.active {
+  background: rgba(59, 118, 246, 0.16);
+  color: #2563eb;
+}
+
+/* Dark theme overrides for Left Sidebar Mini Vinyl Bar */
+[data-theme="dark"] .surf-vinyl-idle {
+  background: rgba(30, 41, 59, 0.62);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+[data-theme="dark"] .surf-vinyl-idle:hover {
+  background: rgba(39, 51, 72, 0.85);
+  border-color: rgba(243, 184, 99, 0.32);
+}
+
+[data-theme="dark"] .surf-vinyl-idle-main {
+  color: #dbe5f5;
+}
+
+[data-theme="dark"] .surf-vinyl-card {
+  background: linear-gradient(180deg, rgba(28, 36, 52, 0.88) 0%, rgba(20, 27, 40, 0.88) 100%);
+  border-color: rgba(148, 163, 184, 0.18);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="dark"] .surf-vinyl-card.is-active {
+  border-color: rgba(243, 184, 99, 0.38);
+}
+
+[data-theme="dark"] .surf-vinyl-title {
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .surf-vinyl-sub {
+  color: #93a4be;
+}
+
+[data-theme="dark"] .surf-vinyl-sub.is-lyric {
+  color: #f3c273;
+}
+
+[data-theme="dark"] .surf-vinyl-btn {
+  color: #b7c5dc;
+}
+
+[data-theme="dark"] .surf-vinyl-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .surf-vinyl-btn.is-play {
+  background: rgba(243, 184, 99, 0.18);
+  color: #f3c273;
+}
+
+[data-theme="dark"] .surf-vinyl-btn.is-play:hover,
+[data-theme="dark"] .surf-vinyl-btn.is-play.is-playing {
+  background: linear-gradient(180deg, #e5983d, #c66f18);
+  color: #fffdf8;
+}
+
+[data-theme="dark"] .surf-vinyl-btn.is-float-toggle.active {
+  background: rgba(96, 165, 250, 0.2);
+  color: #93c5fd;
+}
+
+/* ---------- 3. Floating Bottom Dock Spinning Vinyl Tile ---------- */
+
+.macos-dock-vinyl-btn {
+  position: relative;
+  padding: 0 0 5px;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  cursor: pointer;
+  transform-origin: 50% 100%;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.16s ease,
+    filter 0.16s ease;
+}
+
+.macos-dock-vinyl-btn:hover .macos-dock-tooltip {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0) scale(1);
+}
+
+.macos-dock-tile.kind-vinyl {
+  background: linear-gradient(180deg, #fffdf8 0%, #f5efe4 100%);
+  border-color: rgba(217, 119, 6, 0.2);
+}
+
+.macos-dock-vinyl-btn.is-playing .macos-dock-tile.kind-vinyl,
+.macos-dock-vinyl-btn.is-floating .macos-dock-tile.kind-vinyl {
+  border-color: rgba(217, 119, 6, 0.36);
+  box-shadow:
+    0 3px 10px rgba(217, 119, 6, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.macos-dock-vinyl-btn:hover .macos-dock-tile.kind-vinyl {
+  background: linear-gradient(180deg, #fffdf9 0%, #fef3dc 100%);
+  border-color: rgba(217, 119, 6, 0.42);
+  box-shadow:
+    0 4px 12px rgba(217, 119, 6, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dock-vinyl-disc {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(circle at center, #252220 0%, #101012 58%, #282421 82%, #0e0d0e 100%);
+  box-shadow:
+    0 2px 5px rgba(15, 23, 42, 0.24),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  animation: floating-vinyl-spin 9s linear infinite;
+  animation-play-state: paused;
+}
+
+.dock-vinyl-disc.is-spinning {
+  animation-play-state: running;
+}
+
+.dock-vinyl-cover {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.dock-vinyl-core {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #f7cb7f, #c87924);
+  display: block;
+}
+
+.dock-vinyl-spindle {
+  position: absolute;
+  width: 3.2px;
+  height: 3.2px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.macos-dock-dot.active.is-vinyl {
+  background: #d9822b;
+  box-shadow: 0 0 0 2px rgba(217, 130, 43, 0.22);
+}
+
+[data-theme="dark"] .macos-dock-tile.kind-vinyl {
+  background: linear-gradient(180deg, rgba(44, 38, 32, 0.95) 0%, rgba(28, 25, 24, 0.95) 100%);
+  border-color: rgba(243, 184, 99, 0.28);
+}
+
+[data-theme="dark"] .macos-dock-vinyl-btn:hover .macos-dock-tile.kind-vinyl {
+  background: linear-gradient(180deg, rgba(58, 49, 39, 0.98) 0%, rgba(36, 31, 28, 0.98) 100%);
+  border-color: rgba(243, 184, 99, 0.48);
+}

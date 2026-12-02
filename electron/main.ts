@@ -10,6 +10,9 @@ import type { BrowserSelectionActionEvent } from "./browser/selectionOverlay";
 import { DEFAULT_READING_URL } from "./browser/startPage";
 import { CardBakerService, registerCardPrivilegedSchemes } from "./cards/cardBaker";
 import { exportBookToObsidian, exportDraftToObsidian } from "./export/obsidianExporter";
+import { registerStudyAudioPrivilegedSchemes, StudyMusicService } from "./music/studyMusicService";
+import { VinylWindowController } from "./music/vinylWindow";
+import { StudyTvService } from "./tv/studyTvService";
 import { PetWindowController, resolvePetPreloadPath } from "./pet/petWindow";
 import { KindleSettingsStore } from "./router/kindleSmtpService";
 import { DownloadedBookCovers } from "./router/downloadedBookCovers";
@@ -36,6 +39,8 @@ import { registerCardsIpc } from "./ipc/cardsIpc";
 import { registerObsidianIpc } from "./ipc/obsidianIpc";
 import { registerRouterIpc } from "./ipc/routerIpc";
 import { registerPetIpc } from "./ipc/petIpc";
+import { registerMusicIpc } from "./ipc/musicIpc";
+import { registerTvIpc } from "./ipc/tvIpc";
 import {
   hooks,
   state,
@@ -53,6 +58,7 @@ import {
 
 // Must run synchronously before app.whenReady().
 registerCardPrivilegedSchemes();
+registerStudyAudioPrivilegedSchemes();
 hooks.createMainWindow = createMainWindow;
 
 function wireIpcHandlers(): void {
@@ -68,6 +74,8 @@ function wireIpcHandlers(): void {
   registerObsidianIpc();
   registerRouterIpc();
   registerPetIpc();
+  registerMusicIpc();
+  registerTvIpc();
 }
 
 
@@ -160,24 +168,36 @@ async function createMainWindow(options: { hidden?: boolean } = {}): Promise<voi
   win.on("show", () => {
     state.mainWindowActiveForPet = true;
     syncPetMainContext();
+    state.vinylWindowController?.syncWithMainWindow();
   });
   win.on("restore", () => {
     state.mainWindowActiveForPet = true;
     syncPetMainContext();
+    state.vinylWindowController?.syncWithMainWindow();
   });
   win.on("minimize", () => {
     state.mainWindowActiveForPet = false;
     syncPetMainContext();
+    state.vinylWindowController?.syncWithMainWindow();
   });
   win.on("hide", () => {
     state.mainWindowActiveForPet = false;
     syncPetMainContext();
+    state.vinylWindowController?.syncWithMainWindow();
   });
-  win.on("move", () => syncPetMainContext());
-  win.on("resize", () => syncPetMainContext());
+  win.on("move", () => {
+    syncPetMainContext();
+    state.vinylWindowController?.syncWithMainWindow();
+  });
+  win.on("resize", () => {
+    syncPetMainContext();
+    state.vinylWindowController?.syncWithMainWindow();
+  });
 
   win.on("closed", () => {
+    state.vinylWindowController?.dispose();
     state.browserMenuController?.dispose();
+    state.studyTvService?.dispose();
     state.browserService?.dispose();
     state.mainWindow = null;
     state.mainWindowActiveForPet = false;
@@ -488,6 +508,39 @@ async function bootstrap(): Promise<void> {
     },
   );
 
+  state.studyMusicService = new StudyMusicService(userDataDir);
+  state.studyMusicService.registerAudioProtocol();
+
+  state.studyTvService = new StudyTvService(
+    () => state.mainWindow,
+    (snapshot) => sendToMain("tv:state", snapshot),
+    userDataDir,
+  );
+
+  state.vinylWindowController = new VinylWindowController({
+    preloadPath: resolvePetPreloadPath(__dirname),
+    getEntryUrl: resolveAppEntryUrl,
+    getParentWindow: () => state.mainWindow,
+    ipc,
+    getSavedAnchor: () => {
+      const raw = state.knowledgeDb?.getSetting("music.vinylAnchor");
+      if (!raw) return null;
+      try {
+        const parsed = JSON.parse(raw) as { offsetRight?: unknown; offsetBottom?: unknown };
+        if (typeof parsed.offsetRight === "number" && typeof parsed.offsetBottom === "number") {
+          return { offsetRight: parsed.offsetRight, offsetBottom: parsed.offsetBottom };
+        }
+      } catch {
+        // Ignore malformed saved vinyl anchor.
+      }
+      return null;
+    },
+    saveAnchor: (anchor) => {
+      state.knowledgeDb?.setSetting("music.vinylAnchor", JSON.stringify(anchor));
+    },
+    onAction: (action) => sendToMain("music:floating-action", action),
+  });
+
   state.browserMenuController = new BrowserMenuWindowController({
     preloadPath: resolvePetPreloadPath(__dirname),
     getEntryUrl: resolveAppEntryUrl,
@@ -598,7 +651,9 @@ app.on("will-quit", () => {
 });
 
 app.on("before-quit", () => {
+  state.vinylWindowController?.dispose();
   state.browserMenuController?.dispose();
+  state.studyTvService?.dispose();
   state.petController?.dispose();
   state.browserService?.dispose();
   state.zlibService?.dispose();

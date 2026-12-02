@@ -12,6 +12,7 @@ function permittedUrl(url: URL, archiveRedirect: boolean): boolean {
   const host = url.hostname;
   return host === "covers.openlibrary.org" || host === "books.google.com" || host === "books.googleusercontent.com"
     || ["static.zlibcdn.com", "static.zlibcdn2.com", "static.zlibcdn.me", "s3proxy.cdn-zlib.sk"].includes(host)
+    || host.endsWith(".zlibcdn.com") || host.endsWith(".zlibcdn2.com") || host.endsWith(".zlibcdn.me") || host.endsWith(".cdn-zlib.sk")
     || host === "cdn.weread.qq.com" || host === "res.weread.qq.com"
     || host === "wfqqreader-1252317822.image.myqcloud.com" || /^wx\d*\.qpic\.cn$/.test(host)
     || (archiveRedirect && (host === "archive.org" || /^(?:ia|dn)\d+(?:\.[a-z]+)?\.archive\.org$/.test(host)));

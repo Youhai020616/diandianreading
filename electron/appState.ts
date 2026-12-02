@@ -14,6 +14,9 @@ import { BrowserService } from "./browser/browserService";
 import { type ParsedCookieBundle } from "./browser/cookieCodec";
 import { CardBakerService } from "./cards/cardBaker";
 import { availableObsidianVault, resolveObsidianVaultRoot } from "./export/obsidianVaults";
+import { StudyMusicService } from "./music/studyMusicService";
+import { VinylWindowController } from "./music/vinylWindow";
+import { StudyTvService } from "./tv/studyTvService";
 import { PetWindowController } from "./pet/petWindow";
 import { KindleSettingsStore } from "./router/kindleSmtpService";
 import { type BookMetadataCandidate } from "./router/metadataService";
@@ -49,6 +52,9 @@ export interface MainProcessState {
   cardBaker: CardBakerService | null;
   zlibService: ZlibCliService | null;
   petController: PetWindowController | null;
+  studyMusicService: StudyMusicService | null;
+  vinylWindowController: VinylWindowController | null;
+  studyTvService: StudyTvService | null;
   pendingMenuAction: AppMenuAction | null;
 }
 
@@ -73,6 +79,9 @@ export const state: MainProcessState = {
   cardBaker: null,
   zlibService: null,
   petController: null,
+  studyMusicService: null,
+  vinylWindowController: null,
+  studyTvService: null,
   pendingMenuAction: null,
 };
 
