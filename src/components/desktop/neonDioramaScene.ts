@@ -571,7 +571,6 @@ export class NeonDioramaEngine {
   private lastDpr = 1;
   private needsResize = false;
   private ro: ResizeObserver;
-  private startTime = performance.now();
   private lastFrameTime = performance.now();
 
   constructor(
@@ -839,7 +838,7 @@ export class NeonDioramaEngine {
         return mesh;
       };
 
-      // 1. Core Room Shell, Furniture, Props & Swiveling Chair
+      // 1. Core Room Shell, Furniture, Props & Stationary Study Chair
       // NOTE: `deskShelfStuf` contains props across the whole room (wall shelves, desk items, chess set, TV console).
       // We do NOT tag the whole mesh as `"bookshelf"`; instead we only recognize hits inside `wallBookshelfBounds`!
       this.roomFurnitureMesh = mountNode(roomGltf, "roomFurniture", roomShaderMat);
@@ -848,6 +847,10 @@ export class NeonDioramaEngine {
         this.interactiveRoots.push(this.deskShelfMesh);
       }
       this.chairTopMesh = mountNode(chairGltf, "chairTop", roomShaderMat);
+      if (this.chairTopMesh) {
+        // Keep the chair neatly facing the desk instead of inheriting the GLB's angled export pose or auto-spinning.
+        this.chairTopMesh.rotation.set(0, 0, 0);
+      }
 
       // 2. Photo frames sitting right on the upper floating wall shelf -> part of wall bookshelf region
       const frameMesh = mountNode(roomGltf, "frame", frameShaderMat, "bookshelf");
@@ -1839,7 +1842,6 @@ export class NeonDioramaEngine {
     const nowMs = performance.now();
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameTime) / 1000));
     this.lastFrameTime = nowMs;
-    const elapsed = (nowMs - this.startTime) * 0.001;
 
     // 1. Silky exponential camera flight for both Overview orbit/zoom & Station close-ups
     const camSpeed = this.cameraView === "overview" ? 9.4 : 6.2;
@@ -1882,15 +1884,10 @@ export class NeonDioramaEngine {
       this.switchOrbMesh.scale.setScalar(nextScale);
     }
 
-    // 4. Gently swiveling study chair (`roomModel.jsx`: Math.sin(t * 0.3))
-    if (this.chairTopMesh) {
-      this.chairTopMesh.rotation.set(0, Math.sin(elapsed * 0.3), 0);
-    }
-
-    // 5. Real-time local analog wall clock
+    // 4. Real-time local analog wall clock
     this.updateAnalogClock();
 
-    // 6. Companion 3D Golden Retriever roaming, floor ripple, and projected speech-bubble anchor
+    // 5. Companion 3D Golden Retriever roaming, floor ripple, and projected speech-bubble anchor
     if (this.dogController) {
       this.dogController.update(dt, this.camera);
       this.syncDogScreenAnchor();
