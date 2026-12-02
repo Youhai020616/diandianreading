@@ -25,6 +25,7 @@ import {
   VINYL_DISC_SIZE,
   VINYL_WINDOW_SIZE,
 } from "../electron/music/vinylGeometry";
+import viteConfig from "../vite.config";
 
 const tempDirs: string[] = [];
 
@@ -222,5 +223,41 @@ describe("Floating corner vinyl window geometry", () => {
     );
     expect(extracted.offsetRight).toBeLessThanOrEqual(parentBounds.width - VINYL_DISC_SIZE - 10);
     expect(extracted.offsetBottom).toBeLessThanOrEqual(parentBounds.height - VINYL_DISC_SIZE - 10);
+  });
+});
+
+describe("Production renderer CSP for study music", () => {
+  it("allows NetEase HTTPS streams and local study-audio:// tracks in media-src", () => {
+    const plugins = (viteConfig.plugins ?? []).flat();
+    const cspPlugin = plugins.find(
+      (plugin): plugin is { name: string; transformIndexHtml: (html: string, ctx: { path: string }) => { tags: Array<{ attrs?: Record<string, string> }> } } =>
+        Boolean(plugin && typeof plugin === "object" && "name" in plugin && plugin.name === "diandian:inject-csp-meta"),
+    );
+    expect(cspPlugin).toBeDefined();
+
+    const transformed = cspPlugin!.transformIndexHtml("<html><head></head></html>", {
+      path: "/index.html",
+    });
+    const cspContent =
+      transformed.tags.find((t) => t.attrs?.["http-equiv"] === "Content-Security-Policy")?.attrs?.content ?? "";
+    const mediaSrcDirective = cspContent
+      .split(";")
+      .map((part) => part.trim())
+      .find((part) => part.startsWith("media-src "));
+    expect(mediaSrcDirective).toBeDefined();
+
+    const tokens = new Set((mediaSrcDirective ?? "").split(/\s+/).slice(1));
+    expect(tokens.has("'self'")).toBe(true);
+    expect(tokens.has("data:")).toBe(true);
+    expect(tokens.has("blob:")).toBe(true);
+    expect(tokens.has("https:")).toBe(true);
+
+    const serviceSrc = fs.readFileSync(
+      path.resolve(__dirname, "../electron/music/studyMusicService.ts"),
+      "utf8",
+    );
+    const schemeMatch = /export const STUDY_AUDIO_SCHEME\s*=\s*"([^"]+)"/.exec(serviceSrc);
+    expect(schemeMatch?.[1]).toBe("study-audio");
+    expect(tokens.has(`${schemeMatch?.[1]}:`)).toBe(true);
   });
 });
