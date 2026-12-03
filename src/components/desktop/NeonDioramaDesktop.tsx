@@ -3,12 +3,36 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   BookRecord,
   BrowserTabSummary,
+  CompanionArcadeAppRecord,
+  CompanionArcadeMount,
+  CompanionBoardGameDifficulty,
+  CompanionBoardGameType,
+  CompanionEmbodiedAction,
+  CompanionGameStatsRecord,
+  CompanionMemoryRecord,
+  CompanionMessageRecord,
+  CompanionModelOverride,
+  CompanionModelOverrideInput,
+  CompanionPersonaInfo,
+  CompanionRoomContext,
+  CompanionStreamEvent,
   DownloadedBookFile,
   DraftRecord,
   NotebookItemKind,
   NotebookRecord,
   StudyTvStateSnapshot,
 } from "../../types/desktop";
+import { ArcadeCabinetView } from "./companion/ArcadeCabinetView";
+import {
+  BoardGameOverlay,
+  type BoardGameLiveSummary,
+  type BoardGameReaction,
+} from "./companion/BoardGameOverlay";
+import {
+  CompanionChatHud,
+  type CompanionToolBanner,
+} from "./companion/CompanionChatHud";
+import type { ArcadeGameEventKind } from "./companion/arcadeSandboxProtocol";
 import { IconChevronDown, IconClose, IconRefresh } from "../Icons";
 import type { WeReadAuthRequest } from "../../lib/wereadAuth";
 import {
@@ -16,6 +40,9 @@ import {
   getCachedNeonDioramaPoster,
   isNeonDioramaAssetCacheWarm,
   NeonDioramaEngine,
+  type AvatarLoadStatus,
+  type AvatarRuntimeState,
+  type AvatarScreenAnchor,
   type DioramaCameraView,
   type DioramaHotspotId,
   type DioramaHoverInfo,
@@ -24,8 +51,27 @@ import {
   type DioramaNeonConfig,
   type DioramaPhotoFramesConfig,
   type DogScreenAnchor,
+  type LibraryPortalPhase,
   type MonitorScreenRect,
+  type NearbyInteractHint,
+  type StudyRoomSpotId,
 } from "./neonDioramaScene";
+import { STUDY_ROOM_SPOTS } from "./studyRoomSpots";
+import {
+  buildAvatarGreeting,
+  clearCustomVrmBinary,
+  getStudyAvatarPreset,
+  loadSavedStudyAvatarConfig,
+  MAX_CUSTOM_VRM_BYTES,
+  resolveActiveAvatarPose,
+  saveCustomVrmBinary,
+  saveStudyAvatarConfig,
+  STUDY_AVATAR_POSE_OPTIONS,
+  STUDY_AVATAR_PRESETS,
+  type StudyAvatarConfig,
+  type StudyAvatarPoseMode,
+  type StudyAvatarPresetId,
+} from "./studyAvatarModel";
 import { MonitorWinDesktop } from "./MonitorWinDesktop";
 import { PinboardStudioOverlay } from "./PinboardStudioOverlay";
 import { SmartTvOverlay } from "./SmartTvOverlay";
@@ -36,7 +82,7 @@ import {
   savePinboardItems,
   type PinboardItem,
 } from "./pinboardModel";
-import { playWindowToggleSfx } from "./studyAmbientAudio";
+import { playLibraryDoorSfx, playWindowToggleSfx } from "./studyAmbientAudio";
 import {
   saveStudyRoomThemeId,
   STUDY_ROOM_THEMES,
@@ -72,6 +118,8 @@ export interface NeonDioramaDesktopProps {
   onOpenWebUrl(url: string): void;
   onAskNotebook(notebook: NotebookRecord): void;
   onOpenDiscover(): void;
+  onOpenLibrary?: () => void;
+  onLibraryPortalTransition?: (phase: LibraryPortalPhase) => void;
   onOpenBrowser(): void;
   onOpenDrafts(): void;
   onOpenNotes(): void;
@@ -229,6 +277,8 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
   onOpenWebUrl,
   onAskNotebook,
   onOpenDiscover,
+  onOpenLibrary,
+  onLibraryPortalTransition,
   onOpenBrowser,
   onOpenDrafts,
   onOpenNotes,
@@ -247,10 +297,10 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
   const tvOverlayRef = useRef<HTMLDivElement | null>(null);
   const pinboardOverlayRef = useRef<HTMLDivElement | null>(null);
   const dogAnchorRef = useRef<HTMLDivElement | null>(null);
-  const dogBubbleTimerRef = useRef<number | null>(null);
   const dogHeartSeqRef = useRef(0);
-  const dogPetSeqRef = useRef(0);
-  const dogWelcomeShownRef = useRef(false);
+  const avatarAnchorRef = useRef<HTMLDivElement | null>(null);
+  const avatarBubbleTimerRef = useRef<number | null>(null);
+  const avatarGreetSeqRef = useRef(0);
   const engineRef = useRef<NeonDioramaEngine | null>(null);
   const dayNightPillRef = useRef<HTMLButtonElement | null>(null);
   const consumedFocusSeqRef = useRef<number>(0);
@@ -264,8 +314,39 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
   const [neonConfig, setNeonConfig] = useState<DioramaNeonConfig>(loadSavedNeonConfig);
   const [photoFrames, setPhotoFrames] = useState<DioramaPhotoFramesConfig>(loadSavedPhotoFrames);
   const [pinboardItems, setPinboardItems] = useState<PinboardItem[]>(loadSavedPinboardItems);
+  const [avatarConfig, setAvatarConfig] = useState<StudyAvatarConfig>(loadSavedStudyAvatarConfig);
+  const [avatarPanelOpen, setAvatarPanelOpen] = useState(false);
+  const [avatarLoadStatus, setAvatarLoadStatus] = useState<AvatarLoadStatus>({ loading: false });
+  const [avatarAnchorVisible, setAvatarAnchorVisible] = useState(false);
+  const [avatarBubble, setAvatarBubble] = useState<string | null>(null);
+  const [avatarRuntimeState, setAvatarRuntimeState] = useState<AvatarRuntimeState | null>(null);
+  const [nearbyInteractHint, setNearbyInteractHint] = useState<NearbyInteractHint | null>(null);
+  const [cameraFollowAvatar, setCameraFollowAvatar] = useState(false);
+  const [companionChatOpen, setCompanionChatOpen] = useState(false);
+  const [companionQuietMode, setCompanionQuietMode] = useState(false);
+  const [companionPersona, setCompanionPersona] = useState<CompanionPersonaInfo | null>(null);
+  const [companionMessages, setCompanionMessages] = useState<CompanionMessageRecord[]>([]);
+  const [companionMemories, setCompanionMemories] = useState<CompanionMemoryRecord[]>([]);
+  const [companionGameStats, setCompanionGameStats] = useState<CompanionGameStatsRecord[]>([]);
+  const [companionHasModel, setCompanionHasModel] = useState(true);
+  const [companionModelOverride, setCompanionModelOverride] = useState<CompanionModelOverride | null>(null);
+  const [companionStreaming, setCompanionStreaming] = useState(false);
+  const [companionStreamingText, setCompanionStreamingText] = useState("");
+  const [companionActiveTool, setCompanionActiveTool] = useState<CompanionToolBanner | null>(null);
+  const [companionDraftPrefill, setCompanionDraftPrefill] = useState<{ text: string; seq: number } | null>(null);
+  const [boardGameOpen, setBoardGameOpen] = useState(false);
+  const [boardGameType, setBoardGameType] = useState<CompanionBoardGameType>("gomoku");
+  const [boardGameDifficulty, setBoardGameDifficulty] = useState<CompanionBoardGameDifficulty>("normal");
+  const [boardGameOpeningLine, setBoardGameOpeningLine] = useState<string | undefined>(undefined);
+  const [boardGameLiveSummary, setBoardGameLiveSummary] = useState<BoardGameLiveSummary | null>(null);
+  const [arcadeApps, setArcadeApps] = useState<CompanionArcadeAppRecord[]>([]);
+  const [activeArcadeAppId, setActiveArcadeAppId] = useState<string | null>(null);
+  const [floatingArcadeOpen, setFloatingArcadeOpen] = useState(false);
+  const [monitorArcadeLaunchSeq, setMonitorArcadeLaunchSeq] = useState(0);
+  const activeCompanionTurnIdRef = useRef<string | null>(null);
   const [levaOpen, setLevaOpen] = useState(false);
   const [bookcaseOpen, setBookcaseOpen] = useState(false);
+  const [libraryPortalPhase, setLibraryPortalPhase] = useState<LibraryPortalPhase>("idle");
   const [playingTrack, setPlayingTrack] = useState<DioramaMusicTrackInfo | null>(null);
   const [hoverInfo, setHoverInfo] = useState<DioramaHoverInfo | null>(null);
   const [zoomPercent, setZoomPercent] = useState(100);
@@ -278,7 +359,6 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
   const [pinboardOsVisible, setPinboardOsVisible] = useState(false);
   const [tvState, setTvState] = useState<StudyTvStateSnapshot | null>(null);
   const [dogAnchorVisible, setDogAnchorVisible] = useState(false);
-  const [dogBubble, setDogBubble] = useState<{ text: string; showAiAction?: boolean } | null>(null);
   const [dogHearts, setDogHearts] = useState<Array<{ id: number; dx: number; delay: number }>>([]);
 
   useEffect(() => {
@@ -395,12 +475,16 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
     onOpenDrafts,
     onOpenNotes,
     onOpenDiscover,
+    onOpenLibrary,
+    onLibraryPortalTransition,
     onOpenAi,
     isNight,
     recentBookTitle,
     vinylPlaying: vinylNowPlaying.playing,
     vinylTitle: vinylNowPlaying.track?.title,
     tvActive: Boolean(tvState?.active),
+    avatarConfig,
+    cameraView,
   });
   handlersRef.current = {
     onToggleTheme,
@@ -408,22 +492,26 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
     onOpenDrafts,
     onOpenNotes,
     onOpenDiscover,
+    onOpenLibrary,
+    onLibraryPortalTransition,
     onOpenAi,
     isNight,
     recentBookTitle,
     vinylPlaying: vinylNowPlaying.playing,
     vinylTitle: vinylNowPlaying.track?.title,
     tvActive: Boolean(tvState?.active),
+    avatarConfig,
+    cameraView,
   };
 
-  const showDogBubble = (text: string, showAiAction: boolean, durationMs = 5400) => {
-    if (dogBubbleTimerRef.current !== null) {
-      window.clearTimeout(dogBubbleTimerRef.current);
+  const showAvatarBubble = (text: string, durationMs = 5200) => {
+    if (avatarBubbleTimerRef.current !== null) {
+      window.clearTimeout(avatarBubbleTimerRef.current);
     }
-    setDogBubble({ text, showAiAction });
-    dogBubbleTimerRef.current = window.setTimeout(() => {
-      dogBubbleTimerRef.current = null;
-      setDogBubble(null);
+    setAvatarBubble(text);
+    avatarBubbleTimerRef.current = window.setTimeout(() => {
+      avatarBubbleTimerRef.current = null;
+      setAvatarBubble(null);
     }, durationMs);
   };
 
@@ -443,29 +531,17 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
 
   useEffect(() => {
     return () => {
-      if (dogBubbleTimerRef.current !== null) {
-        window.clearTimeout(dogBubbleTimerRef.current);
+      if (avatarBubbleTimerRef.current !== null) {
+        window.clearTimeout(avatarBubbleTimerRef.current);
       }
     };
   }, []);
 
   useEffect(() => {
-    if (cameraView !== "overview" || bookcaseOpen) {
-      setDogBubble(null);
+    if ((cameraView !== "overview" && cameraView !== "avatar") || bookcaseOpen) {
+      setAvatarBubble(null);
     }
   }, [bookcaseOpen, cameraView]);
-
-  useEffect(() => {
-    if (loadState !== "ready" || entryDestination !== "overview" || dogWelcomeShownRef.current) {
-      return undefined;
-    }
-    const timer = window.setTimeout(() => {
-      if (dogWelcomeShownRef.current) return;
-      dogWelcomeShownRef.current = true;
-      showDogBubble("汪！我来书房陪你啦，点空地板可以叫我跑过去～", true, 4600);
-    }, 2600);
-    return () => window.clearTimeout(timer);
-  }, [entryDestination, loadState]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
@@ -495,6 +571,445 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
     engineRef.current?.setPinboardItems(pinboardItems);
   }, [pinboardItems]);
 
+  useEffect(() => {
+    saveStudyAvatarConfig(avatarConfig);
+    engineRef.current?.setAvatarConfig(avatarConfig);
+  }, [avatarConfig]);
+
+  useEffect(() => {
+    engineRef.current?.setCameraFollowAvatar(cameraFollowAvatar);
+  }, [cameraFollowAvatar]);
+
+  useEffect(() => {
+    engineRef.current?.setKeyboardRoamEnabled(!bookcaseOpen && !floatingArcadeOpen);
+  }, [bookcaseOpen, floatingArcadeOpen]);
+
+  const activeCompanionAvatarId =
+    avatarConfig.presetId === "none" ? "shibu" : avatarConfig.presetId;
+  const activeCompanionPreset = getStudyAvatarPreset(avatarConfig.presetId);
+  const activeCompanionName =
+    activeCompanionPreset?.name ?? (avatarConfig.customFileName ? "书房伙伴" : "点点");
+  const activeCompanionAccent = activeCompanionPreset?.accentColor ?? "#a78bfa";
+
+  const loadCompanionState = async (avatarId: string) => {
+    const api = window.diandian?.companion;
+    if (!api) return;
+    try {
+      const [hist, apps, modelOv] = await Promise.all([
+        api.getHistory(avatarId),
+        api.listArcadeApps(),
+        typeof api.getModelOverride === "function"
+          ? api.getModelOverride().catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      setCompanionPersona(hist.persona);
+      setCompanionMessages(hist.messages);
+      setCompanionMemories(hist.memories);
+      setCompanionGameStats(hist.gameStats);
+      setCompanionHasModel(hist.hasModelConfigured);
+      setArcadeApps(apps);
+      if (modelOv) setCompanionModelOverride(modelOv);
+    } catch {
+      // Ignore bridge errors in pure browser test harness
+    }
+  };
+
+  useEffect(() => {
+    void loadCompanionState(activeCompanionAvatarId);
+  }, [activeCompanionAvatarId]);
+
+  const buildRoomContext = (): CompanionRoomContext => {
+    const activeApp = activeArcadeAppId
+      ? arcadeApps.find((a) => a.id === activeArcadeAppId) ?? null
+      : null;
+    const activeSpot = avatarRuntimeState?.activeSpot;
+    return {
+      avatarId: activeCompanionAvatarId,
+      avatarName: activeCompanionName,
+      currentSpot: activeSpot && activeSpot !== "library_door" ? activeSpot : "chair",
+      isWalking: Boolean(avatarRuntimeState?.isWalking),
+      isNight,
+      musicPlaying: vinylNowPlaying.playing,
+      musicTitle: vinylNowPlaying.track?.title,
+      recentBookTitle,
+      activeBoardGame: boardGameOpen ? boardGameLiveSummary : null,
+      activeArcadeApp: activeApp
+        ? { id: activeApp.id, title: activeApp.title, version: activeApp.version }
+        : null,
+    };
+  };
+
+  const launchArcadeAppById = (appId: string, mount: CompanionArcadeMount = "monitor") => {
+    setActiveArcadeAppId(appId);
+    void window.diandian?.companion?.markArcadePlayed(appId).catch(() => undefined);
+    if (mount === "monitor") {
+      setFloatingArcadeOpen(false);
+      setBoardGameOpen(false);
+      setMonitorHasOpened(true);
+      setMonitorArcadeLaunchSeq((s) => s + 1);
+      engineRef.current?.focusView("monitor");
+    } else {
+      setBoardGameOpen(false);
+      setFloatingArcadeOpen(true);
+    }
+  };
+
+  const executeEmbodiedActionRef = useRef<(action: CompanionEmbodiedAction) => void>(() => {});
+  executeEmbodiedActionRef.current = (action: CompanionEmbodiedAction) => {
+    if (action.type === "move_and_act") {
+      if (cameraView !== "overview" && cameraView !== "avatar") {
+        engineRef.current?.returnToOverview();
+      }
+      engineRef.current?.walkAvatarToSpot(action.spot);
+      if (action.mood) {
+        engineRef.current?.setAvatarExpression(action.mood, 4.6);
+      }
+      if (action.speech) {
+        showAvatarBubble(action.speech, 5000);
+      }
+      return;
+    }
+
+    if (action.type === "control_study_room") {
+      if (typeof action.nightMode === "boolean" && action.nightMode !== isNight) {
+        playWindowToggleSfx(isNight);
+        onToggleTheme(isNight, dayNightPillRef.current);
+      }
+      if (action.neonPreset) {
+        if (action.neonPreset === "cyber") {
+          setNeonConfig({ ...DEFAULT_DIORAMA_NEON_CONFIG });
+        } else if (action.neonPreset === "warm" && NEON_PRESETS[2]) {
+          setNeonConfig({ ...NEON_PRESETS[2].config });
+        } else if (action.neonPreset === "aurora" && NEON_PRESETS[3]) {
+          setNeonConfig({ ...NEON_PRESETS[3].config });
+        } else if (action.neonPreset === "matcha") {
+          setNeonConfig({
+            boardColor: "#34d399",
+            boardStrength: 1.25,
+            pcColor: "#2dd4bf",
+            pcStrength: 1.2,
+            deskColor: "#a3e635",
+            deskStrength: 1.15,
+          });
+        }
+      }
+      if (action.musicAction === "toggle") {
+        toggleVinylPlayPause();
+      } else if (action.musicAction === "play" && !vinylNowPlaying.playing) {
+        toggleVinylPlayPause();
+      } else if (action.musicAction === "pause" && vinylNowPlaying.playing) {
+        stopVinylPlayback();
+      }
+      return;
+    }
+
+    if (action.type === "open_board_game") {
+      if (cameraView !== "overview") {
+        engineRef.current?.returnToOverview();
+      }
+      setFloatingArcadeOpen(false);
+      engineRef.current?.walkAvatarToSpot("chess_table");
+      engineRef.current?.setAvatarExpression("playful", 4.5);
+      setBoardGameType(action.game);
+      if (action.difficulty) setBoardGameDifficulty(action.difficulty);
+      setBoardGameOpeningLine(action.openingLine);
+      setBoardGameOpen(true);
+      if (action.openingLine) {
+        showAvatarBubble(action.openingLine, 4800);
+      }
+      return;
+    }
+
+    if (action.type === "arcade_app_saved") {
+      setArcadeApps((prev) => {
+        const filtered = prev.filter((a) => a.id !== action.app.id);
+        return [action.app, ...filtered];
+      });
+      if (action.autoLaunch !== false) {
+        launchArcadeAppById(action.app.id, action.mount ?? action.app.mountTarget);
+      }
+      engineRef.current?.setAvatarExpression("happy", 4.8);
+      showAvatarBubble(`《${action.app.title}》v${action.app.version} 写好装进游戏柜啦！`, 5200);
+      return;
+    }
+
+    if (action.type === "launch_arcade_app") {
+      launchArcadeAppById(action.appId, action.mount ?? "monitor");
+      return;
+    }
+
+    if (action.type === "memory_saved") {
+      setCompanionMemories((prev) => {
+        const filtered = prev.filter((m) => m.id !== action.memory.id);
+        return [action.memory, ...filtered];
+      });
+    }
+  };
+
+  useEffect(() => {
+    const api = window.diandian?.companion;
+    if (!api) return undefined;
+    return api.onEvent((ev: CompanionStreamEvent) => {
+      if (ev.type === "turn-start") {
+        activeCompanionTurnIdRef.current = ev.turnId;
+        setCompanionStreaming(true);
+        setCompanionStreamingText("");
+        setCompanionActiveTool(null);
+        return;
+      }
+      if (activeCompanionTurnIdRef.current && ev.turnId !== activeCompanionTurnIdRef.current) {
+        return;
+      }
+      if (ev.type === "delta") {
+        setCompanionStreamingText((prev) => prev + ev.text);
+      } else if (ev.type === "tool-status") {
+        setCompanionActiveTool(
+          ev.status === "running"
+            ? { toolName: ev.toolName, label: ev.label, status: ev.status }
+            : null,
+        );
+      } else if (ev.type === "action") {
+        executeEmbodiedActionRef.current(ev.action);
+      } else if (ev.type === "turn-done") {
+        activeCompanionTurnIdRef.current = null;
+        setCompanionStreaming(false);
+        setCompanionStreamingText("");
+        setCompanionActiveTool(null);
+        setCompanionMessages((prev) => [...prev, ev.message]);
+        if (ev.message.content) {
+          showAvatarBubble(
+            ev.message.content.length > 42
+              ? `${ev.message.content.slice(0, 40)}…`
+              : ev.message.content,
+            5000,
+          );
+        }
+      } else if (ev.type === "turn-error") {
+        activeCompanionTurnIdRef.current = null;
+        setCompanionStreaming(false);
+        setCompanionStreamingText("");
+        setCompanionActiveTool(null);
+        onNotify?.(ev.message, "error");
+      }
+    });
+  }, [onNotify]);
+
+  const handleSendCompanionMessage = (text: string) => {
+    const clean = text.trim();
+    if (!clean || companionStreaming) return;
+    const api = window.diandian?.companion;
+    if (!api) {
+      onNotify?.("书房伙伴桥接尚未就绪", "error");
+      return;
+    }
+    setCompanionChatOpen(true);
+    setCompanionMessages((prev) => [
+      ...prev,
+      {
+        id: `local_${Date.now()}`,
+        avatarId: activeCompanionAvatarId,
+        role: "user",
+        content: clean,
+        actions: [],
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+    void api
+      .send({
+        avatarId: activeCompanionAvatarId,
+        text: clean,
+        roomContext: buildRoomContext(),
+      })
+      .catch((err) => {
+        setCompanionStreaming(false);
+        onNotify?.(err instanceof Error ? err.message : "发送消息失败", "error");
+      });
+  };
+
+  const handleBoardGameReaction = (reaction: BoardGameReaction) => {
+    engineRef.current?.setAvatarExpression(reaction.mood, 4.0);
+    showAvatarBubble(reaction.speech, 4200);
+  };
+
+  const handleBoardGameFinished = (
+    game: CompanionBoardGameType,
+    winner: "user" | "companion" | "draw",
+    moveCount: number,
+  ) => {
+    const api = window.diandian?.companion;
+    if (!api) return;
+    void api
+      .recordGameResult({ gameType: game, avatarId: activeCompanionAvatarId, winner })
+      .then((updated) => {
+        setCompanionGameStats((prev) => {
+          const rest = prev.filter((s) => s.gameType !== updated.gameType);
+          return [updated, ...rest];
+        });
+      })
+      .catch(() => undefined);
+
+    const gLabel = game === "gomoku" ? "五子棋" : game === "xiangqi" ? "中国象棋" : "国际象棋";
+    const outcomeText =
+      winner === "user"
+        ? `你第 ${moveCount} 手赢了我`
+        : winner === "companion"
+          ? `我第 ${moveCount} 手赢了你`
+          : `第 ${moveCount} 手双方和棋`;
+    void api
+      .addMemory({
+        avatarId: activeCompanionAvatarId,
+        kind: "game_rivalry",
+        fact: `在茶几下了一盘${gLabel}：${outcomeText}`,
+        salience: 6,
+      })
+      .then((mem) => {
+        setCompanionMemories((prev) => [mem, ...prev.filter((m) => m.id !== mem.id)]);
+      })
+      .catch(() => undefined);
+  };
+
+  const handleSaveCompanionModelOverride = async (input: CompanionModelOverrideInput) => {
+    const api = window.diandian?.companion;
+    if (!api) return;
+    const saved = await api.saveModelOverride(input);
+    setCompanionModelOverride(saved);
+    const hist = await api.getHistory(activeCompanionAvatarId);
+    setCompanionHasModel(hist.hasModelConfigured);
+    onNotify?.(
+      saved.enabled
+        ? `书房伙伴独立模型已切换为 ${saved.model || saved.inheritedModel}`
+        : "书房伙伴已恢复复用全局模型配置",
+      "success",
+    );
+  };
+
+  const handleAutoRepairArcadeApp = async (
+    app: CompanionArcadeAppRecord,
+    errorMessage: string,
+  ): Promise<CompanionArcadeAppRecord | null> => {
+    const api = window.diandian?.companion;
+    if (!api) return null;
+    try {
+      const fixed = await api.repairArcadeApp({
+        appId: app.id,
+        avatarId: activeCompanionAvatarId,
+        errorMessage,
+        roomContext: buildRoomContext(),
+      });
+      setArcadeApps((prev) => [fixed, ...prev.filter((a) => a.id !== fixed.id)]);
+      showAvatarBubble(`修好一个小 Bug，已热更新到 v${fixed.version} 啦！`, 4600);
+      return fixed;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleArcadeGameEvent = (ev: {
+    app: CompanionArcadeAppRecord;
+    kind: ArcadeGameEventKind;
+    score?: number;
+    detail?: string;
+  }) => {
+    if (ev.kind === "win" || ev.kind === "milestone") {
+      engineRef.current?.setAvatarExpression("happy", 4.2);
+      showAvatarBubble(
+        ev.detail || `哇《${ev.app.title}》拿了 ${ev.score ?? ""} 分，太厉害了吧！`,
+        4200,
+      );
+    } else if (ev.kind === "lose") {
+      engineRef.current?.setAvatarExpression("surprised", 3.6);
+      showAvatarBubble(
+        ev.detail || "差一点点！要不要再开一局，或者让我调低一点难度？",
+        4200,
+      );
+    }
+  };
+
+  // Autonomous Living Loop: every ~55s when idle in overview (and not in quiet mode),
+  // companion naturally strolls around the study room so they feel genuinely alive!
+  useEffect(() => {
+    if (
+      companionQuietMode ||
+      cameraView !== "overview" ||
+      bookcaseOpen ||
+      boardGameOpen ||
+      floatingArcadeOpen ||
+      companionStreaming ||
+      loadState !== "ready" ||
+      avatarConfig.presetId === "none"
+    ) {
+      return undefined;
+    }
+
+    const spots: StudyRoomSpotId[] = ["dog", "beanbag", "bed", "pinboard", "chair"];
+    const idleTimer = window.setInterval(() => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const st = engine.getAvatarState();
+      if (!st || st.isWalking) return;
+      const candidates = spots.filter((s) => s !== st.activeSpot);
+      const nextSpot = candidates[Math.floor(Math.random() * candidates.length)] ?? "chair";
+      engine.walkAvatarToSpot(nextSpot);
+    }, 58_000);
+
+    return () => window.clearInterval(idleTimer);
+  }, [
+    companionQuietMode,
+    cameraView,
+    bookcaseOpen,
+    boardGameOpen,
+    floatingArcadeOpen,
+    companionStreaming,
+    loadState,
+    avatarConfig.presetId,
+  ]);
+
+  const handleSelectAvatarPreset = (presetId: StudyAvatarPresetId) => {
+    setAvatarConfig((prev) => ({ ...prev, presetId }));
+    if (presetId === "none" && cameraView === "avatar") {
+      engineRef.current?.returnToOverview();
+    }
+  };
+
+  const handleSelectAvatarPose = (poseMode: StudyAvatarPoseMode) => {
+    setAvatarConfig((prev) => ({ ...prev, poseMode }));
+  };
+
+  const handleImportCustomVrm = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > MAX_CUSTOM_VRM_BYTES) {
+      onNotify?.("VRM 文件超过 48MB，建议压缩贴图后再导入", "error");
+      return;
+    }
+    void file
+      .arrayBuffer()
+      .then(async (buf) => {
+        await saveCustomVrmBinary(buf);
+        const next: StudyAvatarConfig = {
+          ...avatarConfig,
+          presetId: "custom",
+          customFileName: file.name,
+        };
+        setAvatarConfig(next);
+        engineRef.current?.setAvatarConfig(next, true);
+        onNotify?.(`已导入自定义书房人物「${file.name}」`, "success");
+      })
+      .catch((err) => {
+        onNotify?.(err instanceof Error ? err.message : "导入 .vrm 模型失败", "error");
+      });
+  };
+
+  const handleClearCustomVrm = () => {
+    void clearCustomVrmBinary().finally(() => {
+      setAvatarConfig((prev) => ({
+        ...prev,
+        presetId: prev.presetId === "custom" ? "shibu" : prev.presetId,
+        customFileName: undefined,
+      }));
+      onNotify?.("已清除自定义 .vrm 并恢复默认书房人物", "info");
+    });
+  };
+
   const handleUploadFramePhoto = (slot: keyof DioramaPhotoFramesConfig, file: File | undefined) => {
     if (!file) return;
     void compressImageFileToDataUrl(file)
@@ -518,6 +1033,26 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
     });
   }, [recentBookTitle, uniqueBookCount, draftTitles, vinylNowPlaying.playing, vinylNowPlaying.sourceLabel]);
 
+  const handleEnterLibraryViaDoor = () => {
+    if (!handlersRef.current.onOpenLibrary) {
+      setBookcaseOpen(true);
+      return;
+    }
+    setLevaOpen(false);
+    setAvatarPanelOpen(false);
+    setCompanionChatOpen(false);
+    setBoardGameOpen(false);
+    setFloatingArcadeOpen(false);
+    setBookcaseOpen(false);
+    if (engineRef.current) {
+      engineRef.current.enterLibraryThroughDoor(() => {
+        handlersRef.current.onOpenLibrary?.();
+      });
+    } else {
+      handlersRef.current.onOpenLibrary();
+    }
+  };
+
   // Mount Three.js 3D isometric diorama once (after any incoming Genie minimize finishes)
   useEffect(() => {
     if (!webglReadyToBoot) return;
@@ -527,7 +1062,14 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
     const handleHotspot = (id: DioramaHotspotId) => {
       const h = handlersRef.current;
       if (id === "bookshelf") {
+        // Floating desk wall shelves open the cozy in-room 3D bookcase drawer
+        setLevaOpen(false);
+        setAvatarPanelOpen(false);
+        setCompanionChatOpen(false);
         setBookcaseOpen(true);
+      } else if (id === "libraryDoor") {
+        // Physical walnut doorway walks the companion over, swings the door open & glides into the 3D Library
+        handleEnterLibraryViaDoor();
       } else if (id === "monitor") {
         h.onOpenBrowser();
       } else if (id === "laptop") {
@@ -632,31 +1174,75 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
         },
         onDogPetted: () => {
           spawnDogHearts();
-          const h = handlersRef.current;
-          const seq = ++dogPetSeqRef.current;
-          let line: string;
-          if (h.vinylPlaying && h.vinylTitle && seq % 2 === 1) {
-            const shortTitle = h.vinylTitle.length > 14 ? `${h.vinylTitle.slice(0, 14)}…` : h.vinylTitle;
-            line = `《${shortTitle}》好好听，我跟着节拍摇尾巴～`;
-          } else if (h.tvActive && seq % 2 === 1) {
-            line = "客厅大屏在放节目呢，我也凑过来一起看！";
-          } else {
-            const lines = [
-              h.recentBookTitle
-                ? `汪！今天想继续翻《${h.recentBookTitle.slice(0, 14)}${h.recentBookTitle.length > 14 ? "…" : ""}》吗？`
-                : "汪！今天想读哪本书？我可以一直陪着你～",
-              "摸摸头～点书房空地板我就会哒哒哒跑过去！",
-              h.isNight
-                ? "夜深啦，喝口热茶，我在这儿陪你守着书桌～"
-                : "阳光照在木地板上暖洋洋的，读两页书刚刚好～",
-              "有读书灵感随时叫我，点这里就能和点点聊书！",
-            ];
-            line = lines[seq % lines.length]!;
-          }
-          showDogBubble(line, true, 5600);
         },
-        onDogSummoned: () => {
-          showDogBubble("哒哒哒，来啦～", false, 2000);
+        onAvatarScreenAnchor: (anchor: AvatarScreenAnchor | null) => {
+          const el = avatarAnchorRef.current;
+          if (el && anchor) {
+            const clampedX = Math.max(128, Math.min(window.innerWidth - 128, anchor.x));
+            const clampedY = Math.max(92, Math.min(window.innerHeight - 64, anchor.y));
+            el.style.left = `${clampedX}px`;
+            el.style.top = `${clampedY}px`;
+          }
+          setAvatarAnchorVisible((prev) => {
+            const next = Boolean(anchor?.visible);
+            return prev === next ? prev : next;
+          });
+        },
+        onAvatarClicked: () => {
+          const h = handlersRef.current;
+          const seq = ++avatarGreetSeqRef.current;
+          const greeting = buildAvatarGreeting(
+            h.avatarConfig,
+            {
+              musicPlaying: h.vinylPlaying,
+              cameraView: h.cameraView,
+              recentBookTitle: h.recentBookTitle,
+              musicTitle: h.vinylTitle,
+            },
+            seq,
+          );
+          showAvatarBubble(greeting, 5400);
+        },
+        onAvatarLoadStatus: (status) => {
+          setAvatarLoadStatus(status);
+          if (status.error) {
+            onNotify?.(status.error, "error");
+          }
+        },
+        onAvatarStateChange: (state) => {
+          setAvatarRuntimeState(state);
+        },
+        onNearbyInteractChange: (hint) => {
+          setNearbyInteractHint(hint);
+        },
+        onAvatarSpotArrived: (spotId: StudyRoomSpotId) => {
+          const spotLines: Record<StudyRoomSpotId, { text: string; mood: "happy" | "relaxed" | "thinking" | "neutral" }> = {
+            chair: { text: "坐回书桌啦", mood: "neutral" },
+            beanbag: { text: "豆袋软乎乎的～", mood: "relaxed" },
+            bed: { text: "在床边歇会儿～", mood: "relaxed" },
+            chess_table: { text: "来下盘棋吧！", mood: "thinking" },
+            pinboard: { text: "看看墙上的便签", mood: "thinking" },
+            tv_spot: { text: "一起看会儿电视？", mood: "happy" },
+            library_door: { text: "推开这扇门就是图书馆啦～", mood: "happy" },
+            dog: { text: "乖可乐～", mood: "happy" },
+          };
+          const reaction = spotLines[spotId];
+          if (reaction) {
+            engineRef.current?.setAvatarExpression(reaction.mood, 4.0);
+            showAvatarBubble(reaction.text, 3000);
+          }
+          if (spotId === "chess_table") {
+            setBoardGameOpen(true);
+          }
+        },
+        onLibraryPortalPhase: (phase) => {
+          setLibraryPortalPhase(phase);
+          if (phase === "walking") {
+            showAvatarBubble("走，推门去图书馆逛逛～", 2400);
+          } else if (phase === "opening") {
+            playLibraryDoorSfx();
+          }
+          handlersRef.current.onLibraryPortalTransition?.(phase);
         },
         onLoadStateChange: (nextState, errMsg) => {
           setLoadState(nextState);
@@ -669,17 +1255,26 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
       },
       photoFrames,
       pinboardItems,
+      avatarConfig,
     );
     engineRef.current = engine;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "IFRAME") return;
       if (e.key === "Escape") {
         engine.returnToOverview();
         return;
       }
+      if (handlersRef.current.cameraView === "monitor") return;
       if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key.toLowerCase() === "t" && (handlersRef.current.cameraView === "overview" || handlersRef.current.cameraView === "avatar")) {
+          e.preventDefault();
+          setLevaOpen(false);
+          setAvatarPanelOpen(false);
+          setCompanionChatOpen((v) => !v);
+          return;
+        }
         if (e.key.toLowerCase() === "r") {
           engine.resetCamera();
           return;
@@ -706,6 +1301,11 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
       window.removeEventListener("keydown", onKeyDown);
       engine.dispose();
       engineRef.current = null;
+      setCameraView("overview");
+      setMonitorOsVisible(false);
+      setLaptopOsVisible(false);
+      setTvOsVisible(false);
+      setPinboardOsVisible(false);
     };
     // Remount WebGL scene whenever NeonDioramaEngine hot-reloads in dev so backdrop/camera edits apply live.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -738,8 +1338,8 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
       {/* Pixel-locked Built-in Windows 10 Desktop OS appearing seamlessly inside the 3D monitor bezel */}
       <div
         ref={monitorOverlayRef}
-        className={`neon-monitor-os-frame ${monitorOsVisible && !bookcaseOpen ? "is-visible" : ""}`}
-        aria-hidden={!monitorOsVisible || bookcaseOpen}
+        className={`neon-monitor-os-frame ${cameraView === "monitor" && monitorOsVisible && !bookcaseOpen ? "is-visible" : ""}`}
+        aria-hidden={cameraView !== "monitor" || !monitorOsVisible || bookcaseOpen}
       >
         {monitorHasOpened && (
           <MonitorWinDesktop
@@ -770,6 +1370,45 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
             onReadLocalBook={onReadLocalBook}
             onOpenDiscover={onOpenDiscover}
             onOpenAi={onOpenAi}
+            arcadeApps={arcadeApps}
+            activeArcadeAppId={activeArcadeAppId}
+            arcadeLaunchSeq={monitorArcadeLaunchSeq}
+            companionAvatarName={activeCompanionName}
+            onSelectArcadeApp={(id) => {
+              setActiveArcadeAppId(id);
+              if (id) void window.diandian?.companion?.markArcadePlayed(id).catch(() => undefined);
+            }}
+            onDeleteArcadeApp={(id) => {
+              void window.diandian?.companion?.deleteArcadeApp(id).then(() => {
+                setArcadeApps((prev) => prev.filter((a) => a.id !== id));
+                if (activeArcadeAppId === id) setActiveArcadeAppId(null);
+              });
+            }}
+            onToggleArcadePin={(id) => {
+              void window.diandian?.companion?.toggleArcadePin({ id }).then((updated) => {
+                if (updated) {
+                  setArcadeApps((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+                }
+              });
+            }}
+            onRequestNewArcadeGame={(prompt) => {
+              engineRef.current?.returnToOverview();
+              setCompanionChatOpen(true);
+              handleSendCompanionMessage(prompt);
+            }}
+            onIterateArcadeApp={(app, instruction) => {
+              setActiveArcadeAppId(app.id);
+              setCompanionChatOpen(true);
+              handleSendCompanionMessage(`请帮我魔改升级当前游戏《${app.title}》(app_id=${app.id})：${instruction}`);
+            }}
+            onAutoRepairArcadeApp={handleAutoRepairArcadeApp}
+            onOpenBoardGameFromMonitor={(game) => {
+              engineRef.current?.returnToOverview();
+              engineRef.current?.walkAvatarToSpot("chess_table");
+              setBoardGameType(game);
+              setBoardGameOpen(true);
+            }}
+            onArcadeGameEvent={handleArcadeGameEvent}
           />
         )}
       </div>
@@ -777,8 +1416,8 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
       {/* Pixel-locked Interactive Vinyl Turntable Music Box inside the 3D Laptop Bezel */}
       <div
         ref={laptopOverlayRef}
-        className={`neon-laptop-os-frame ${laptopOsVisible && !bookcaseOpen ? "is-visible" : ""}`}
-        aria-hidden={!laptopOsVisible || bookcaseOpen}
+        className={`neon-laptop-os-frame ${cameraView === "laptop" && laptopOsVisible && !bookcaseOpen ? "is-visible" : ""}`}
+        aria-hidden={cameraView !== "laptop" || !laptopOsVisible || bookcaseOpen}
       >
         {laptopHasOpened && (
           <VinylTurntableOverlay
@@ -791,8 +1430,8 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
       {/* Pixel-locked Interactive Smart TV (Live Web Video + Custom Channels) inside 3D TV bezel */}
       <div
         ref={tvOverlayRef}
-        className={`neon-tv-os-frame ${tvOsVisible && !bookcaseOpen ? "is-visible" : ""}`}
-        aria-hidden={!tvOsVisible || bookcaseOpen}
+        className={`neon-tv-os-frame ${cameraView === "tv" && tvOsVisible && !bookcaseOpen ? "is-visible" : ""}`}
+        aria-hidden={cameraView !== "tv" || !tvOsVisible || bookcaseOpen}
       >
         {cameraView === "tv" && (
           <SmartTvOverlay
@@ -808,8 +1447,8 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
       {/* Pixel-locked Interactive Pinboard Studio directly inside the 3D wooden wall frame */}
       <div
         ref={pinboardOverlayRef}
-        className={`neon-pinboard-os-frame ${pinboardOsVisible && !bookcaseOpen ? "is-visible" : ""}`}
-        aria-hidden={!pinboardOsVisible || bookcaseOpen}
+        className={`neon-pinboard-os-frame ${cameraView === "pinboard" && pinboardOsVisible && !bookcaseOpen ? "is-visible" : ""}`}
+        aria-hidden={cameraView !== "pinboard" || !pinboardOsVisible || bookcaseOpen}
       >
         {cameraView === "pinboard" && (
           <PinboardStudioOverlay
@@ -924,30 +1563,227 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
           </div>
         )}
 
-        <span className="neon-hud-hint">
-          {cameraView === "overview"
-            ? "左键旋转 · 捏合/滚轮缩放（跟随鼠标）· 右键平移 · 点击屏幕拉近查看"
-            : cameraView === "monitor"
-              ? "已进入点点 Win10 书房桌面 · 点击屏幕外侧或按 Esc 退回 3D 全景"
-              : cameraView === "tv"
-                ? "已进入点点智能电视 · 可直接看精选视频或固定自选视频网址 · 按 Esc 返回全景"
-                : cameraView === "pinboard"
-                  ? "已进入灵感照片墙 · 可上传拍立得、贴照片、导入书架划线并自由拖拽排版 · 按 Esc 返回全景"
-                  : cameraView === "laptop"
-                  ? "已进入点点黑胶音乐台 · 支持书房精选、本地无损导入与网易云歌单 · 按 Esc 返回全景"
-                  : "滚轮微调远近 · 再次点击屏幕进入功能 · 点击空白处或按 Esc 返回全景"}
-        </span>
+        {cameraView !== "overview" && (
+          <span className="neon-hud-hint">按 Esc 返回书房</span>
+        )}
       </div>
 
-      {/* Top-Right Collapsible Leva-Inspired RGB Lighting Controller */}
-      <div className={`neon-leva-shell ${levaOpen ? "is-open" : ""}`}>
-        <button
-          type="button"
-          className="neon-leva-bar"
-          onClick={() => setLevaOpen((v) => !v)}
-          aria-expanded={levaOpen}
-          title="展开 / 收起霓虹氛围灯光调色面板"
-        >
+      {/* Top-Right Unified Controls: Study Avatar Customizer + Lighting & Frames */}
+      <div className="neon-top-right-dock">
+        <div className={`neon-leva-shell neon-avatar-shell ${avatarPanelOpen ? "is-open" : ""}`}>
+          <button
+            type="button"
+            className="neon-leva-bar"
+            onClick={() => {
+              setAvatarPanelOpen((v) => {
+                const next = !v;
+                if (next) setLevaOpen(false);
+                return next;
+              });
+            }}
+            aria-expanded={avatarPanelOpen}
+            title="展开 / 收起 3D 书房人物换装与姿态控制"
+          >
+            <IconChevronDown size={12} className={`neon-leva-caret ${avatarPanelOpen ? "open" : ""}`} />
+            <span
+              className="neon-avatar-status-dot"
+              style={{
+                background:
+                  avatarConfig.presetId === "none"
+                    ? "#94a3b8"
+                    : getStudyAvatarPreset(avatarConfig.presetId)?.accentColor ?? "#a78bfa",
+              }}
+              aria-hidden="true"
+            />
+            <span className="neon-leva-title">
+              {avatarLoadStatus.loading
+                ? "人物加载中…"
+                : avatarConfig.presetId === "none"
+                  ? "书房人物 (隐藏)"
+                  : `书房人物 · ${
+                      getStudyAvatarPreset(avatarConfig.presetId)?.name ??
+                      (avatarConfig.customFileName ? "自定义" : "点点")
+                    }`}
+            </span>
+          </button>
+
+          {avatarPanelOpen && (
+            <div className="neon-leva-body neon-avatar-body" role="region" aria-label="3D 书房人物控制">
+              <div className="neon-leva-frames-head">
+                <span>选择伴读人物 (VRM)</span>
+                {avatarConfig.presetId !== "none" && (
+                  <button
+                    type="button"
+                    className="neon-leva-reset"
+                    onClick={() => {
+                      if (cameraView === "avatar") {
+                        engineRef.current?.returnToOverview();
+                      } else {
+                        engineRef.current?.focusView("avatar");
+                      }
+                    }}
+                  >
+                    {cameraView === "avatar" ? "返回全景" : "拉近特写"}
+                  </button>
+                )}
+              </div>
+
+              <div className="neon-avatar-preset-grid">
+                {STUDY_AVATAR_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`neon-leva-frame-btn neon-avatar-choice ${avatarConfig.presetId === preset.id ? "is-active" : ""}`}
+                    onClick={() => handleSelectAvatarPreset(preset.id)}
+                  >
+                    <span className="neon-avatar-choice-name">{preset.name}</span>
+                    <span className="neon-avatar-choice-sub">{preset.subtitle}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`neon-leva-frame-btn neon-avatar-choice ${avatarConfig.presetId === "none" ? "is-active" : ""}`}
+                  onClick={() => handleSelectAvatarPreset("none")}
+                >
+                  <span className="neon-avatar-choice-name">暂不显示</span>
+                  <span className="neon-avatar-choice-sub">纯净空书房</span>
+                </button>
+                <label className={`neon-leva-frame-btn neon-avatar-choice ${avatarConfig.presetId === "custom" ? "is-active" : ""}`}>
+                  <input
+                    type="file"
+                    accept=".vrm"
+                    onChange={(e) => {
+                      handleImportCustomVrm(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                  <span className="neon-avatar-choice-name">
+                    {avatarConfig.customFileName ? "更换 .vrm" : "导入 .vrm"}
+                  </span>
+                  <span className="neon-avatar-choice-sub">
+                    {avatarConfig.customFileName ? avatarConfig.customFileName.slice(0, 12) : "支持 VRoid 形象"}
+                  </span>
+                </label>
+              </div>
+
+              {avatarConfig.customFileName && (
+                <div className="neon-avatar-custom-bar">
+                  <span title={avatarConfig.customFileName}>已导入：{avatarConfig.customFileName}</span>
+                  <button type="button" className="neon-leva-reset" onClick={handleClearCustomVrm}>
+                    移除
+                  </button>
+                </div>
+              )}
+
+              {avatarConfig.presetId !== "none" && (
+                <>
+                  <div className="neon-leva-frames">
+                    <div className="neon-leva-frames-head">
+                      <span>伴读姿态</span>
+                      <span className="neon-avatar-pose-badge">
+                        当前：
+                        {STUDY_AVATAR_POSE_OPTIONS.find(
+                          (p) =>
+                            p.id ===
+                            resolveActiveAvatarPose(avatarConfig.poseMode, {
+                              musicPlaying: vinylNowPlaying.playing,
+                              cameraView,
+                              recentBookTitle,
+                              musicTitle: vinylNowPlaying.track?.title,
+                            }),
+                        )?.shortLabel ?? "看书"}
+                      </span>
+                    </div>
+                    <div className="neon-avatar-pose-grid">
+                      {STUDY_AVATAR_POSE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`neon-leva-frame-btn ${avatarConfig.poseMode === opt.id ? "is-active" : ""}`}
+                          onClick={() => handleSelectAvatarPose(opt.id)}
+                          title={opt.label}
+                        >
+                          <span>{opt.shortLabel}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="neon-leva-frames">
+                    <div className="neon-leva-frames-head">
+                      <span>书房配饰</span>
+                      <button
+                        type="button"
+                        className="neon-leva-reset"
+                        onClick={() => {
+                          engineRef.current?.greetAvatar();
+                          const seq = ++avatarGreetSeqRef.current;
+                          showAvatarBubble(
+                            buildAvatarGreeting(
+                              avatarConfig,
+                              {
+                                musicPlaying: vinylNowPlaying.playing,
+                                cameraView,
+                                recentBookTitle,
+                                musicTitle: vinylNowPlaying.track?.title,
+                              },
+                              seq,
+                            ),
+                            5000,
+                          );
+                        }}
+                      >
+                        挥手打招呼
+                      </button>
+                    </div>
+                    <div className="neon-leva-theme-slots">
+                      <button
+                        type="button"
+                        className={`neon-leva-frame-btn ${avatarConfig.accessories.headphones ? "is-active" : ""}`}
+                        onClick={() =>
+                          setAvatarConfig((prev) => ({
+                            ...prev,
+                            accessories: { ...prev.accessories, headphones: !prev.accessories.headphones },
+                          }))
+                        }
+                      >
+                        <span>{avatarConfig.accessories.headphones ? "复古耳机 ✓" : "戴上耳机"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`neon-leva-frame-btn ${avatarConfig.accessories.glasses ? "is-active" : ""}`}
+                        onClick={() =>
+                          setAvatarConfig((prev) => ({
+                            ...prev,
+                            accessories: { ...prev.accessories, glasses: !prev.accessories.glasses },
+                          }))
+                        }
+                      >
+                        <span>{avatarConfig.accessories.glasses ? "圆框眼镜 ✓" : "戴上眼镜"}</span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Collapsible Leva-Inspired RGB Lighting Controller */}
+        <div className={`neon-leva-shell ${levaOpen ? "is-open" : ""}`}>
+          <button
+            type="button"
+            className="neon-leva-bar"
+            onClick={() => {
+              setLevaOpen((v) => {
+                const next = !v;
+                if (next) setAvatarPanelOpen(false);
+                return next;
+              });
+            }}
+            aria-expanded={levaOpen}
+            title="展开 / 收起霓虹氛围灯光调色面板"
+          >
           <IconChevronDown size={12} className={`neon-leva-caret ${levaOpen ? "open" : ""}`} />
           <span className="neon-leva-dots" aria-hidden="true">⋮⋮</span>
           <span className="neon-leva-title">灯光与相框</span>
@@ -1117,6 +1953,32 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
             </div>
           </div>
         )}
+        </div>
+      </div>
+
+      {/* 60fps Projected Companion Overlay for the 3D VRM Avatar seated at the desk */}
+      <div
+        ref={avatarAnchorRef}
+        className={`neon-dog-anchor neon-avatar-anchor ${avatarAnchorVisible && (cameraView === "overview" || cameraView === "avatar") && !bookcaseOpen ? "is-visible" : ""}`}
+        aria-live="polite"
+      >
+        {avatarBubble && !avatarPanelOpen && (
+          <div className="neon-dog-bubble neon-avatar-bubble" role="status">
+            <span className="neon-dog-bubble-text">{avatarBubble}</span>
+            <button
+              type="button"
+              className="neon-dog-chat-btn neon-avatar-action-btn"
+              onClick={() => {
+                setAvatarBubble(null);
+                setLevaOpen(false);
+                setAvatarPanelOpen(false);
+                setCompanionChatOpen(true);
+              }}
+            >
+              和 {activeCompanionName} 聊聊
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 60fps Projected Companion Overlay for the 3D Golden Retriever living on the wooden floor */}
@@ -1141,30 +2003,13 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
             ))}
           </div>
         )}
-
-        {dogBubble && (
-          <div className="neon-dog-bubble" role="status">
-            <span className="neon-dog-bubble-text">{dogBubble.text}</span>
-            {dogBubble.showAiAction && (
-              <button
-                type="button"
-                className="neon-dog-chat-btn"
-                onClick={() => {
-                  setDogBubble(null);
-                  onOpenAi();
-                }}
-              >
-                和点点聊书
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Floating Cursor Tooltip when hovering 3D interactive furniture */}
       {hoverInfo &&
+        libraryPortalPhase === "idle" &&
         !bookcaseOpen &&
-        !(hoverInfo.id === "dog" && dogBubble !== null) &&
+        !(hoverInfo.id === "avatar" && avatarBubble !== null) &&
         !(cameraView === "monitor" && monitorOsVisible) &&
         !(cameraView === "laptop" && laptopOsVisible) &&
         !(cameraView === "tv" && tvOsVisible) &&
@@ -1172,12 +2017,12 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
         <div
           className="neon-hover-pill"
           style={{
-            left: `${Math.max(120, Math.min(window.innerWidth - 140, hoverInfo.x))}px`,
-            top: `${Math.max(58, hoverInfo.y - 18)}px`,
+            left: `${Math.max(84, Math.min(window.innerWidth - 84, hoverInfo.x))}px`,
+            top: `${Math.max(52, hoverInfo.y - 16)}px`,
           }}
         >
-          <strong>{hoverInfo.label}</strong>
-          <span>{hoverInfo.sub}</span>
+          <strong>{hoverInfo.id === "avatar" ? activeCompanionName : hoverInfo.label}</strong>
+          {hoverInfo.sub && <span>{hoverInfo.sub}</span>}
         </div>
       )}
 
@@ -1210,13 +2055,268 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
               打开「问点点」AI
             </button>
           )}
+
+          {cameraView === "avatar" && (
+            <button
+              type="button"
+              className="neon-focus-btn primary"
+              onClick={() => {
+                setLevaOpen(false);
+                setAvatarPanelOpen((v) => !v);
+              }}
+            >
+              {avatarPanelOpen ? "收起人物面板" : "换装 / 切换姿态"}
+            </button>
+          )}
         </div>
       )}
 
-      {/* Non-blocking subtle hint caption leaving the real 3D floating switch orb unobstructed */}
-      {cameraView === "overview" && (
-        <div className="neon-bottom-whisper" aria-hidden="true">
-          <span>双指捏合 / 滚轮缩放 · 右键平移 · 点空地板招呼小金毛 · 双击或按 R 重置</span>
+      {/* Proximity [E] Interactive Prompt when avatar approaches furniture, library door, or the dog */}
+      {nearbyInteractHint &&
+        libraryPortalPhase === "idle" &&
+        (cameraView === "overview" || cameraView === "avatar") &&
+        !bookcaseOpen &&
+        !boardGameOpen &&
+        !floatingArcadeOpen &&
+        avatarConfig.presetId !== "none" && (
+          <button
+            type="button"
+            className={`neon-interact-prompt ${dockVisible ? "with-dock" : ""}`}
+            onClick={() => engineRef.current?.triggerNearbyInteract()}
+            title={`按 ${nearbyInteractHint.keyHint} 互动`}
+          >
+            <kbd className="neon-interact-key">{nearbyInteractHint.keyHint}</kbd>
+            <span className="neon-interact-label">{nearbyInteractHint.actionPrompt}</span>
+          </button>
+        )}
+
+      {/* Study Room Roam Bar: 1-click room spot navigation, summon dog, camera follow */}
+      {cameraView === "overview" &&
+        libraryPortalPhase === "idle" &&
+        !bookcaseOpen &&
+        loadState === "ready" &&
+        avatarConfig.presetId !== "none" && (
+          <div
+            className={`neon-roam-bar ${dockVisible ? "with-dock" : ""}`}
+            role="toolbar"
+            aria-label="书房自由漫游与互动"
+          >
+            <div className="neon-roam-spots">
+              {STUDY_ROOM_SPOTS.filter((s) => s.id !== "pinboard" && s.id !== "tv_spot" && s.id !== "library_door").map((spot) => {
+                const isActive =
+                  avatarRuntimeState?.activeSpot === spot.id && !avatarRuntimeState.isWalking;
+                return (
+                  <button
+                    key={spot.id}
+                    type="button"
+                    className={`neon-roam-btn ${isActive ? "is-active" : ""}`}
+                    onClick={() => engineRef.current?.walkAvatarToSpot(spot.id)}
+                    title={spot.actionPrompt}
+                  >
+                    {spot.shortTag}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={`neon-roam-btn ${avatarRuntimeState?.activeSpot === "dog" && !avatarRuntimeState.isWalking ? "is-active" : ""}`}
+                onClick={() => engineRef.current?.walkAvatarToSpot("dog")}
+                title="摸摸小金毛"
+              >
+                摸金毛
+              </button>
+            </div>
+            <span className="neon-roam-divider" aria-hidden="true" />
+            <div className="neon-roam-utils">
+              <button
+                type="button"
+                className="neon-roam-btn subtle"
+                onClick={() => {
+                  const ok = engineRef.current?.summonDogToAvatar();
+                  if (ok) {
+                    showAvatarBubble("可乐，过来～", 2600);
+                  }
+                }}
+                title="呼唤小金毛"
+              >
+                唤金毛
+              </button>
+              <button
+                type="button"
+                className={`neon-roam-btn subtle ${cameraFollowAvatar ? "is-active" : ""}`}
+                aria-pressed={cameraFollowAvatar}
+                onClick={() => setCameraFollowAvatar((v) => !v)}
+                title="镜头跟随"
+              >
+                {cameraFollowAvatar ? "跟随中" : "跟随"}
+              </button>
+              <button
+                type="button"
+                className={`neon-roam-btn subtle ${floatingArcadeOpen ? "is-active" : ""}`}
+                onClick={() => {
+                  setBoardGameOpen(false);
+                  setFloatingArcadeOpen((v) => !v);
+                }}
+                title="书房游戏柜"
+              >
+                游戏柜
+              </button>
+              {onOpenLibrary && (
+                <button
+                  type="button"
+                  className="neon-roam-btn subtle"
+                  onClick={handleEnterLibraryViaDoor}
+                  title={`带着${activeCompanionName}推开左侧大门去 3D 阳光图书馆`}
+                >
+                  去图书馆
+                </button>
+              )}
+              <button
+                type="button"
+                className="neon-roam-btn companion-cta"
+                onClick={() => {
+                  setLevaOpen(false);
+                  setAvatarPanelOpen(false);
+                  setCompanionChatOpen((v) => !v);
+                }}
+              >
+                {companionChatOpen ? "收起聊天" : `和${activeCompanionName}聊聊`}
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* Living Companion Chat HUD (Completely Isolated from Outside Reading AI) */}
+      <CompanionChatHud
+        open={
+          companionChatOpen &&
+          (cameraView === "overview" || cameraView === "avatar") &&
+          !bookcaseOpen &&
+          avatarConfig.presetId !== "none"
+        }
+        avatarName={activeCompanionName}
+        accentColor={activeCompanionAccent}
+        persona={companionPersona}
+        messages={companionMessages}
+        memories={companionMemories}
+        hasModelConfigured={companionHasModel}
+        modelOverride={companionModelOverride}
+        streaming={companionStreaming}
+        streamingText={companionStreamingText}
+        activeTool={companionActiveTool}
+        quietMode={companionQuietMode}
+        draftPrefill={companionDraftPrefill}
+        onClose={() => setCompanionChatOpen(false)}
+        onSend={handleSendCompanionMessage}
+        onAbort={() => void window.diandian?.companion?.abort()}
+        onClearHistory={() => {
+          void window.diandian?.companion?.clearHistory(activeCompanionAvatarId).then(() => {
+            setCompanionMessages([]);
+          });
+        }}
+        onDeleteMemory={(id) => {
+          void window.diandian?.companion?.deleteMemory(id).then(() => {
+            setCompanionMemories((prev) => prev.filter((m) => m.id !== id));
+          });
+        }}
+        onSaveModelOverride={handleSaveCompanionModelOverride}
+        onToggleQuietMode={() => {
+          const nextQuiet = !companionQuietMode;
+          setCompanionQuietMode(nextQuiet);
+          if (nextQuiet) {
+            showAvatarBubble("好的，我安静陪你读书～", 2800);
+          } else {
+            showAvatarBubble("好呀，我在书房里四处转转～", 2800);
+            const engine = engineRef.current;
+            const st = engine?.getAvatarState();
+            if (engine && st && !st.isWalking) {
+              const spots: StudyRoomSpotId[] = ["dog", "beanbag", "bed", "pinboard", "chair"];
+              const candidates = spots.filter((s) => s !== st.activeSpot);
+              const nextSpot = candidates[Math.floor(Math.random() * candidates.length)] ?? "chair";
+              engine.walkAvatarToSpot(nextSpot);
+            }
+          }
+        }}
+        onOpenCabinet={() => {
+          setBoardGameOpen(false);
+          setFloatingArcadeOpen(true);
+        }}
+        onOpenBoardGame={(game) => {
+          setFloatingArcadeOpen(false);
+          engineRef.current?.walkAvatarToSpot("chess_table");
+          setBoardGameType(game);
+          setBoardGameOpen(true);
+        }}
+        onLaunchArcadeApp={(appId, mount) => launchArcadeAppById(appId, mount ?? "monitor")}
+      />
+
+      {/* Built-in Tabletop Board Game Overlay (Gomoku / Xiangqi / Chess) */}
+      <BoardGameOverlay
+        open={boardGameOpen && cameraView === "overview" && !bookcaseOpen}
+        gameType={boardGameType}
+        difficulty={boardGameDifficulty}
+        avatarId={activeCompanionAvatarId}
+        avatarName={activeCompanionName}
+        openingLine={boardGameOpeningLine}
+        stats={companionGameStats}
+        onChangeGameType={setBoardGameType}
+        onChangeDifficulty={setBoardGameDifficulty}
+        onClose={() => setBoardGameOpen(false)}
+        onRequestCustomGame={() => {
+          setCompanionChatOpen(true);
+          setCompanionDraftPrefill({
+            text: "帮我现写一个小游戏放到书房电脑里，比如翻牌记忆或霓虹打砖块！",
+            seq: Date.now(),
+          });
+        }}
+        onReaction={handleBoardGameReaction}
+        onGameFinished={handleBoardGameFinished}
+        onLiveSummaryChange={setBoardGameLiveSummary}
+      />
+
+      {/* Floating Tabletop Sandboxed Generative Arcade & Game Cabinet */}
+      {floatingArcadeOpen && cameraView === "overview" && !bookcaseOpen && (
+        <div className="arcade-floating-modal" role="dialog" aria-label="书房游戏柜">
+          <ArcadeCabinetView
+            apps={arcadeApps}
+            activeAppId={activeArcadeAppId}
+            avatarName={activeCompanionName}
+            onSelectApp={(id) => {
+              setActiveArcadeAppId(id);
+              if (id) void window.diandian?.companion?.markArcadePlayed(id).catch(() => undefined);
+            }}
+            onDeleteApp={(id) => {
+              void window.diandian?.companion?.deleteArcadeApp(id).then(() => {
+                setArcadeApps((prev) => prev.filter((a) => a.id !== id));
+                if (activeArcadeAppId === id) setActiveArcadeAppId(null);
+              });
+            }}
+            onTogglePin={(id) => {
+              void window.diandian?.companion?.toggleArcadePin({ id }).then((updated) => {
+                if (updated) {
+                  setArcadeApps((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+                }
+              });
+            }}
+            onRequestNewGame={(prompt) => {
+              setCompanionChatOpen(true);
+              handleSendCompanionMessage(prompt);
+            }}
+            onIterateApp={(app, instruction) => {
+              setActiveArcadeAppId(app.id);
+              setCompanionChatOpen(true);
+              handleSendCompanionMessage(`请帮我魔改升级当前游戏《${app.title}》(app_id=${app.id})：${instruction}`);
+            }}
+            onAutoRepair={handleAutoRepairArcadeApp}
+            onOpenBoardGame={(game) => {
+              setFloatingArcadeOpen(false);
+              engineRef.current?.walkAvatarToSpot("chess_table");
+              setBoardGameType(game);
+              setBoardGameOpen(true);
+            }}
+            onGameEvent={handleArcadeGameEvent}
+            onClose={() => setFloatingArcadeOpen(false)}
+          />
         </div>
       )}
 

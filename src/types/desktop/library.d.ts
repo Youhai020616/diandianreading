@@ -179,3 +179,48 @@ export interface ReadingStatsSummary {
   featuredQuotes: Array<{ quote: string; note: string; bookTitle: string; bookAuthor: string }>;
   suggestedKeywords: string[];
 }
+
+export interface BookGuideRequest {
+  title: string;
+  author?: string;
+  publisher?: string;
+  publishedYear?: string;
+  isbn?: string;
+  description?: string;
+  filePath?: string;
+  bookId?: string;
+  forceRefresh?: boolean;
+}
+
+export interface BookGuideSectionItem {
+  title: string;
+  detail: string;
+}
+
+export type BookGuideSource = "epub" | "online-meta" | "llm" | "local-notes" | "existing";
+
+export interface BookGuideContent {
+  cacheKey: string;
+  tagline: string;
+  themes: string[];
+  synopsis: string[];
+  highlights: BookGuideSectionItem[];
+  whyRead: string[];
+  toc: string[];
+  excerpt?: {
+    heading: string;
+    paragraphs: string[];
+    source: "epub" | "highlight" | "guide";
+  };
+  enrichedMeta?: {
+    author?: string;
+    publisher?: string;
+    publishedYear?: string;
+    isbn?: string;
+    officialBlurb?: string;
+  };
+  userQuotes?: Array<{ quote: string; chapter?: string }>;
+  sources: BookGuideSource[];
+  generatedAt: string;
+  cached: boolean;
+}

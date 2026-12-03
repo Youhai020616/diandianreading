@@ -1,0 +1,17 @@
+Bundled VRM Study Companion Models License Notice
+=================================================
+
+The default bundled VRM avatar models in `public/avatars/`:
+- `shibu.vrm` (derived from `Sendagaya_Shibu.vrm`, VRoid Studio Beta sample model)
+- `haru.vrm` (derived from `HairSample_Male.vrm`, VRoid Studio Beta sample model)
+- `fumiriya.vrm` (derived from `Sakurada_Fumiriya.vrm`, VRoid Studio Beta sample model)
+- `vita.vrm` (derived from `Vita.vrm`, VRoid Studio Beta sample model)
+
+Source: VRoid Studio Beta official sample models (archived in `madjin/vrm-samples`),
+distributed under CC0 1.0 Universal (Public Domain Dedication) with `commercialUsage: Allow`
+as recorded in each model's embedded VRM metadata (`extensions.VRM.meta.licenseName = "CC0"`).
+
+Textures were lossily/losslessly downscaled and recompressed using `sharp` to reduce
+application bundle size while preserving full VRM 0.0 compatibility.
+
+Runtime VRM loader powered by `@pixiv/three-vrm` (MIT License, pixiv Inc.).

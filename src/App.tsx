@@ -12,10 +12,14 @@ import type {
 import { BrowserPane } from "./components/BrowserPane";
 import { CookieImportModal } from "./components/CookieImportModal";
 import { DiscoverView, WEREAD_SHELF_URL } from "./components/DiscoverView";
+import { playLibraryDoorSfx } from "./components/desktop/studyAmbientAudio";
 
-const LazyBookshopLibraryView = React.lazy(() =>
-  import("./components/library3d/BookshopLibraryView").then((m) => ({ default: m.BookshopLibraryView })),
-);
+const loadBookshopLibraryView = () =>
+  import("./components/library3d/BookshopLibraryView").then((m) => ({
+    default: m.BookshopLibraryView,
+  }));
+
+const LazyBookshopLibraryView = React.lazy(loadBookshopLibraryView);
 import { useDownloadedBooks } from "./hooks/useDownloadedBooks";
 import { useAppTheme } from "./hooks/useAppTheme";
 import { useBrowserNavigation } from "./hooks/useBrowserNavigation";
@@ -164,6 +168,20 @@ export const App: React.FC = () => {
   const [browserGenieRestoring, setBrowserGenieRestoring] = useState(false);
   const [browserGenieHoldBounds, setBrowserGenieHoldBounds] = useState(false);
   const browserHoldTimerRef = useRef<number | null>(null);
+  const [portalVeil, setPortalVeil] = useState<{
+    phase: "in" | "out";
+    direction: "to-library" | "to-room";
+  } | null>(null);
+  const portalVeilTimersRef = useRef<number[]>([]);
+
+  const clearPortalVeilTimers = useCallback(() => {
+    for (const id of portalVeilTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    portalVeilTimersRef.current = [];
+  }, []);
+
+  useEffect(() => () => clearPortalVeilTimers(), [clearPortalVeilTimers]);
 
   // Auto-hide floating macOS Dock: hidden by default, pops up on bottom hover or briefly peeks on minimize/restore
   const [dockHovered, setDockHovered] = useState(false);
@@ -968,6 +986,69 @@ export const App: React.FC = () => {
     setWorkspaceOpen(true);
   };
 
+  const handleLibraryPortalTransition = useCallback(
+    (phase: "idle" | "walking" | "opening" | "entering") => {
+      if (phase === "walking" || phase === "opening") {
+        // Preload 3D bookstore bundle & local book catalog while avatar walks to the walnut door
+        void loadBookshopLibraryView();
+        void refreshDownloads();
+      } else if (phase === "entering") {
+        clearPortalVeilTimers();
+        setPortalVeil({ phase: "in", direction: "to-library" });
+        // Failsafe fade-out in case navigation was interrupted
+        portalVeilTimersRef.current.push(
+          window.setTimeout(() => {
+            setPortalVeil((cur) => (cur ? { ...cur, phase: "out" } : null));
+            portalVeilTimersRef.current.push(
+              window.setTimeout(() => setPortalVeil(null), 400),
+            );
+          }, 1500),
+        );
+      }
+    },
+    [clearPortalVeilTimers, refreshDownloads],
+  );
+
+  const handleCompleteEnterLibrary = useCallback(() => {
+    clearPortalVeilTimers();
+    setPortalVeil({ phase: "in", direction: "to-library" });
+    setBrowserOpen(false);
+    setAiOpen(false);
+    setActiveTab("library");
+    setWorkspaceOpen(true);
+    void refreshDownloads();
+    portalVeilTimersRef.current.push(
+      window.setTimeout(() => {
+        setPortalVeil({ phase: "out", direction: "to-library" });
+        portalVeilTimersRef.current.push(
+          window.setTimeout(() => setPortalVeil(null), 400),
+        );
+      }, 150),
+    );
+  }, [clearPortalVeilTimers, refreshDownloads, setActiveTab, setAiOpen, setBrowserOpen, setWorkspaceOpen]);
+
+  const handleReturnFromLibraryWithVeil = useCallback(() => {
+    clearPortalVeilTimers();
+    playLibraryDoorSfx();
+    setPortalVeil({ phase: "in", direction: "to-room" });
+    portalVeilTimersRef.current.push(
+      window.setTimeout(() => {
+        setReaderTarget(null);
+        setWorkspaceOpen(false);
+        setBrowserOpen(false);
+        setAiOpen(false);
+        portalVeilTimersRef.current.push(
+          window.setTimeout(() => {
+            setPortalVeil({ phase: "out", direction: "to-room" });
+            portalVeilTimersRef.current.push(
+              window.setTimeout(() => setPortalVeil(null), 380),
+            );
+          }, 130),
+        );
+      }, 220),
+    );
+  }, [clearPortalVeilTimers, setAiOpen, setBrowserOpen, setWorkspaceOpen]);
+
   async function handleBookMetadataChanged(previousPath: string, updatedPath: string, title: string) {
     const files = await refreshDownloads();
     const file = files?.find(item => item.filePath === updatedPath);
@@ -1757,6 +1838,8 @@ export const App: React.FC = () => {
                 setActiveTab("discover");
                 openPaneWithGenie("workspace");
               }}
+              onOpenLibrary={handleCompleteEnterLibrary}
+              onLibraryPortalTransition={handleLibraryPortalTransition}
               onOpenBrowser={() => openPaneWithGenie("browser")}
               onOpenDrafts={() => {
                 setActiveTab("studio");
@@ -1853,7 +1936,7 @@ export const App: React.FC = () => {
                 />
               </div>
 
-              {activeTab === "library" && (
+              {workspaceOpen && activeTab === "library" && (
                 <Suspense fallback={null}>
                   <LazyBookshopLibraryView
                     theme={theme}
@@ -1887,6 +1970,7 @@ export const App: React.FC = () => {
                       setRouterInitialSection("router");
                       openWorkspaceTab("router");
                     }}
+                    onReturnToStudyRoom={handleReturnFromLibraryWithVeil}
                     onNotify={notify}
                   />
                 </Suspense>
@@ -2124,6 +2208,18 @@ export const App: React.FC = () => {
 
       {draggingPane !== null && <div className="pane-drag-shield" aria-hidden="true" />}
       <PaneGenieLayer flights={genieFlights} onComplete={handleGenieComplete} />
+
+      {portalVeil && (
+        <div
+          className={`portal-transition-veil is-${portalVeil.phase} ${theme === "dark" ? "is-night" : "is-day"}`}
+          aria-hidden="true"
+        >
+          <div className="portal-transition-badge">
+            <span className="portal-transition-glyph">✦</span>
+            <span>{portalVeil.direction === "to-library" ? "点点阳光图书馆" : "点点书房"}</span>
+          </div>
+        </div>
+      )}
 
       <SettingsModal
         open={settingsOpen}

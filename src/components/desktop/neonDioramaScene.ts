@@ -25,16 +25,49 @@ import {
 } from "./dioramaZoomMath";
 import { DioramaDogController, type DogScreenAnchor } from "./dioramaDogController";
 import {
+  DioramaAvatarController,
+  type AvatarLoadStatus,
+  type AvatarRuntimeState,
+  type AvatarScreenAnchor,
+} from "./dioramaAvatarController";
+import {
+  DEFAULT_STUDY_AVATAR_CONFIG,
+  type StudyAvatarConfig,
+  type StudyAvatarExpressionMood,
+} from "./studyAvatarModel";
+import {
+  resolveNearbyInteractHint,
+  type NearbyInteractHint,
+  type StudyRoomSpotId,
+} from "./studyRoomSpots";
+import {
+  buildStudyLibraryDoorwayBay,
+  STUDY_LIBRARY_DOOR_SPEC,
+  type StudyLibraryDoorController,
+} from "./studyLibraryDoor";
+import {
   DIORAMA_MUSIC_TRACKS,
   type DioramaMusicTrackId,
   type DioramaMusicTrackInfo,
 } from "./dioramaMusicTracks";
 
 export { DIORAMA_MUSIC_TRACKS };
-export type { DioramaMusicTrackId, DioramaMusicTrackInfo, DioramaPhotoFramesConfig, DogScreenAnchor };
+export type {
+  AvatarLoadStatus,
+  AvatarRuntimeState,
+  AvatarScreenAnchor,
+  DioramaMusicTrackId,
+  DioramaMusicTrackInfo,
+  DioramaPhotoFramesConfig,
+  DogScreenAnchor,
+  NearbyInteractHint,
+  StudyAvatarExpressionMood,
+  StudyRoomSpotId,
+};
 
 export type DioramaHotspotId =
   | "bookshelf"
+  | "libraryDoor"
   | "monitor"
   | "laptop"
   | "pinboard"
@@ -43,7 +76,14 @@ export type DioramaHotspotId =
   | "ai"
   | "tv"
   | "dog"
+  | "avatar"
+  | "chessTable"
+  | "beanbag"
+  | "bed"
+  | "deskChair"
   | DioramaMusicTrackId;
+
+export type LibraryPortalPhase = "idle" | "walking" | "opening" | "entering";
 
 export type DioramaCameraView =
   | "overview"
@@ -51,7 +91,8 @@ export type DioramaCameraView =
   | "laptop"
   | "pinboard"
   | "ai"
-  | "tv";
+  | "tv"
+  | "avatar";
 
 export interface DioramaNeonConfig {
   boardColor: string;
@@ -102,6 +143,13 @@ export interface NeonDioramaCallbacks {
   onDogScreenAnchor?: (anchor: DogScreenAnchor | null) => void;
   onDogPetted?: () => void;
   onDogSummoned?: () => void;
+  onAvatarScreenAnchor?: (anchor: AvatarScreenAnchor | null) => void;
+  onAvatarClicked?: () => void;
+  onAvatarLoadStatus?: (status: AvatarLoadStatus) => void;
+  onAvatarStateChange?: (state: AvatarRuntimeState) => void;
+  onAvatarSpotArrived?: (spotId: StudyRoomSpotId) => void;
+  onNearbyInteractChange?: (hint: NearbyInteractHint | null) => void;
+  onLibraryPortalPhase?: (phase: LibraryPortalPhase) => void;
   onLoadStateChange?: (state: DioramaLoadState, errorMessage?: string) => void;
   onLoadProgress?: (progress: number, stageText: string) => void;
 }
@@ -118,43 +166,26 @@ const HOTSPOT_META: Record<
   DioramaHotspotId,
   { label: string; sub: string; focusedSub?: string }
 > = {
-  bookshelf: { label: "墙面悬浮书架", sub: "点击抽出 3D 白橡木书柜与档案袋" },
-  monitor: {
-    label: "书房电脑 · 点点 Win10 桌面",
-    sub: "点击拉近到电脑屏幕前使用桌面系统",
-    focusedSub: "点桌面外空白处或按 Esc 返回书房全景",
-  },
-  laptop: {
-    label: "点点书房 · 黑胶音乐台",
-    sub: "点击拉近打开黑胶唱机（本地音乐 / 网易云 / 白噪音混音）",
-    focusedSub: "点屏幕外空白处或按 Esc 返回书房全景",
-  },
-  music1: { label: "Autumn Leaves - Guitar Version", sub: "Manuel Granada · 点击播放 / 暂停" },
-  music2: { label: "Christmas Lights", sub: "Zach Seabaugh · 点击播放 / 暂停" },
-  music3: { label: "Clarity - Remix", sub: "Zedd · 点击播放 / 暂停" },
-  music4: { label: "Come and Get Your Love", sub: "Redbone · 点击播放 / 暂停" },
-  music5: { label: "Sunflower", sub: "Post Malone · 点击播放 / 暂停" },
-  pinboard: {
-    label: "灵感照片墙 · 拍立得与读书笔记",
-    sub: "点击拉近上传拍立得、贴照片或导入书架划线",
-    focusedSub: "点墙外空白处或按 Esc 返回书房全景",
-  },
-  window: { label: "落地光影窗", sub: "点击切换白昼落日 / 霓虹静夜" },
-  themeSwitch: { label: "昼夜光影悬浮开关", sub: "点击拨动光球切换落日 / 霓虹静夜" },
-  ai: {
-    label: "桌面随身屏 · 问点点",
-    sub: "点击拉近查看随身屏",
-    focusedSub: "再次点击打开「问点点」AI",
-  },
-  tv: {
-    label: "客厅大屏 · 点点智能电视",
-    sub: "点击拉近大屏 · 看视频频道 / 自选视频网址",
-    focusedSub: "点电视外空白处或按 Esc 返回书房全景",
-  },
-  dog: {
-    label: "伴读小金毛 · 可乐",
-    sub: "点击摸摸头 · 点击书房空地板招呼它跑过来",
-  },
+  bookshelf: { label: "书桌书架", sub: "本地书柜与主题书单" },
+  libraryDoor: { label: "图书馆大门", sub: "点击推门进入 3D 图书馆" },
+  monitor: { label: "书房电脑", sub: "", focusedSub: "Esc 返回" },
+  laptop: { label: "黑胶唱机", sub: "", focusedSub: "Esc 返回" },
+  music1: { label: "Autumn Leaves", sub: "点击播放/暂停" },
+  music2: { label: "Christmas Lights", sub: "点击播放/暂停" },
+  music3: { label: "Clarity - Remix", sub: "点击播放/暂停" },
+  music4: { label: "Come and Get Your Love", sub: "点击播放/暂停" },
+  music5: { label: "Sunflower", sub: "点击播放/暂停" },
+  pinboard: { label: "灵感板", sub: "", focusedSub: "Esc 返回" },
+  window: { label: "切换昼夜", sub: "" },
+  themeSwitch: { label: "昼夜开关", sub: "" },
+  ai: { label: "问点点", sub: "", focusedSub: "再点打开" },
+  tv: { label: "客厅电视", sub: "", focusedSub: "Esc 返回" },
+  dog: { label: "小金毛可乐", sub: "" },
+  avatar: { label: "书房伙伴", sub: "" },
+  chessTable: { label: "茶几棋盘", sub: "" },
+  beanbag: { label: "蓝色豆袋", sub: "" },
+  bed: { label: "书房大床", sub: "" },
+  deskChair: { label: "书桌座椅", sub: "" },
 };
 
 const ASSET_BASE = "./themes/neon-diorama/";
@@ -474,25 +505,35 @@ export class NeonDioramaEngine {
   private deskShelfMesh: THREE.Mesh | null = null;
   private dogController: DioramaDogController | null = null;
   private lastEmittedDogAnchor: DogScreenAnchor | null = null;
+  private avatarController: DioramaAvatarController | null = null;
+  private avatarConfig: StudyAvatarConfig;
+  private lastEmittedAvatarAnchor: AvatarScreenAnchor | null = null;
+  private libraryDoorController: StudyLibraryDoorController | null = null;
+  private libraryPortalPhase: LibraryPortalPhase = "idle";
+  private libraryDoorOpenTimer = 0;
+  private libraryPortalEntered = false;
+  private libraryPortalWalkTimeout: number | null = null;
+  private pendingLibrarySwitch: (() => void) | null = null;
+  private readonly tmpPortalWorld = new THREE.Vector3();
 
   // Smooth camera state: supports both bounded spherical Overview orbit and smooth Close-Up station flights
   private cameraView: DioramaCameraView = "overview";
-  private readonly defaultOverviewTarget = new THREE.Vector3(0, -1, 0);
-  private readonly overviewTarget = new THREE.Vector3(0, -1, 0);
+  private readonly defaultOverviewTarget = new THREE.Vector3(0.62, -1, 0);
+  private readonly overviewTarget = new THREE.Vector3(0.62, -1, 0);
   private roomRoot: THREE.Group | null = null;
   private roomPanBounds: RoomPanBounds = {
     minX: -3.2,
-    maxX: 3.2,
+    maxX: 5.0,
     minY: -2.1,
     maxY: 1.5,
     minZ: -3.2,
     maxZ: 3.2,
   };
-  private readonly baseRadius = 22.65;
+  private readonly baseRadius = 23.8;
   private readonly defaultSpherical = {
     azimuth: Math.PI * 0.75,
     polar: 1.064,
-    radius: 22.65,
+    radius: 23.8,
   };
   private desiredSpherical = { ...this.defaultSpherical };
   private zoomScale = DIORAMA_DEFAULT_ZOOM_SCALE;
@@ -523,6 +564,19 @@ export class NeonDioramaEngine {
   private lastPointer = { x: 0, y: 0 };
   private hoveredId: DioramaHotspotId | null = null;
   private lastScreenPointer = { x: 0, y: 0 };
+
+  // Phase 1 Game-like Room Locomotion & Proximity Interaction state
+  private readonly pressedMoveKeys = new Set<string>();
+  private wasKeyboardMoving = false;
+  private keyboardRoamEnabled = true;
+  private cameraFollowAvatar = false;
+  private lastEmittedNearbyKey: string | null = null;
+  private lastEmittedAvatarStateKey = "";
+  private readonly lastDogWorldPos = new THREE.Vector3();
+  private readonly tmpCamForward = new THREE.Vector3();
+  private readonly tmpCamRight = new THREE.Vector3();
+  private readonly tmpWorldUp = new THREE.Vector3(0, 1, 0);
+  private readonly tmpAvatarWorld = new THREE.Vector3();
 
   // Dynamic Day <-> Night & RGB Neon lighting state
   private targetNightMix = 0;
@@ -581,6 +635,7 @@ export class NeonDioramaEngine {
     callbacks: NeonDioramaCallbacks = {},
     initialPhotoFrames: DioramaPhotoFramesConfig = {},
     initialPinboardItems: PinboardItem[] = [],
+    initialAvatarConfig: StudyAvatarConfig = DEFAULT_STUDY_AVATAR_CONFIG,
   ) {
     this.container = container;
     this.callbacks = callbacks;
@@ -591,6 +646,10 @@ export class NeonDioramaEngine {
     this.photoFramesConfig = { ...initialPhotoFrames };
     this.pinboardItems = [...initialPinboardItems];
     this.latestContent = { ...initialContent };
+    this.avatarConfig = {
+      ...initialAvatarConfig,
+      accessories: { ...initialAvatarConfig.accessories },
+    };
 
     this.scene = new THREE.Scene();
     const dynamicBackdrop = createDynamicBackdropTexture(this.currentNightMix);
@@ -1009,6 +1068,17 @@ export class NeonDioramaEngine {
       const box = new THREE.Box3().setFromObject(roomRoot);
       const center = box.getCenter(new THREE.Vector3());
       roomRoot.position.sub(center);
+
+      // 7b. Physical Architectural Library Entrance Bay (+Z cream wall continuation & dark walnut door)
+      // Mounted onto `roomRoot` after base centering so all existing furniture/station coordinates stay exact!
+      const libraryDoorCtrl = buildStudyLibraryDoorwayBay(
+        (res) => this.track(res),
+        this.currentNightMix,
+      );
+      tagHotspot(libraryDoorCtrl.hitMesh, "libraryDoor");
+      this.interactiveRoots.unshift(libraryDoorCtrl.hitMesh);
+      roomRoot.add(libraryDoorCtrl.root);
+      this.libraryDoorController = libraryDoorCtrl;
       roomRoot.updateMatrixWorld(true);
 
       if (monitorMesh) {
@@ -1073,9 +1143,73 @@ export class NeonDioramaEngine {
         this.roomFurnitureMesh,
         this.deskShelfMesh,
         this.chairTopMesh,
+        this.libraryDoorController?.walkableFloorMesh ?? null,
       ].filter((m): m is THREE.Mesh => m !== null);
       this.dogController = new DioramaDogController(this.scene, floorCollisionMeshes, centeredBox);
       this.interactiveRoots.unshift(this.dogController.getHitTarget());
+
+      // 9. Seated 3D VRM Study Companion mounted directly onto the desk chair
+      const chairPos = this.chairTopMesh
+        ? this.chairTopMesh.position.clone()
+        : new THREE.Vector3(2.321, 0.776, 1.492);
+      this.avatarController = new DioramaAvatarController(
+        roomRoot,
+        chairPos,
+        this.avatarConfig,
+        {
+          musicPlaying: this.latestContent.soundPlaying,
+          cameraView: this.cameraView,
+          recentBookTitle: this.latestContent.recentBookTitle,
+        },
+        this.currentNightMix,
+        this.neonConfig,
+        (status) => this.callbacks.onAvatarLoadStatus?.(status),
+      );
+      this.avatarController.setHiddenForStationFocus(this.cameraView === "monitor");
+      if (this.dogController) {
+        this.avatarController.setNavigationContext(this.dogController.getNavGrid(), (spotId) => {
+          if (spotId === "dog") {
+            const avWorld = this.avatarController?.getWorldPosition(this.tmpAvatarWorld);
+            this.dogController?.pet(avWorld);
+            this.callbacks.onDogPetted?.();
+          }
+          if (spotId === "chair" && this.hoveredId === "deskChair") {
+            this.emitHover(null);
+          }
+          if (spotId === "library_door" && this.libraryPortalPhase === "walking") {
+            this.beginLibraryDoorOpenSequence();
+            return;
+          }
+          this.callbacks.onAvatarSpotArrived?.(spotId);
+        });
+      }
+      this.interactiveRoots.unshift(this.avatarController.getHitTarget());
+
+      // 10. Lightweight invisible interactive hit-volumes for direct 3D clicking on coffee-table chess, beanbag, bed & desk chair
+      const spotHitMat = this.track(
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+      );
+      const addFurnitureHotspot = (
+        id: "chessTable" | "beanbag" | "bed" | "deskChair",
+        size: readonly [number, number, number],
+        pos: readonly [number, number, number],
+      ) => {
+        const mesh = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(size[0], size[1], size[2])),
+          spotHitMat,
+        );
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.userData.hotspotId = id;
+        roomRoot.add(mesh);
+        this.interactiveRoots.push(mesh);
+      };
+      addFurnitureHotspot("chessTable", [2.55, 1.05, 1.45], [2.28, 0.66, -1.3]);
+      addFurnitureHotspot("beanbag", [1.65, 1.05, 1.55], [4.1, 0.68, 0.52]);
+      addFurnitureHotspot("bed", [2.4, 1.2, 4.4], [-2.85, 0.85, 1.35]);
+      // Direct click on either the gaming chair or wooden desk surface walks the avatar smoothly back to sit at the desk
+      // (strictly lower priority than monitor, laptop, bookshelf & avatar in `pickHotspot()`!)
+      addFurnitureHotspot("deskChair", [1.55, 2.35, 1.5], [chairPos.x, 1.32, chairPos.z]);
+      addFurnitureHotspot("deskChair", [4.05, 1.78, 1.28], [2.3, 1.08, 2.86]);
 
       this.applyNightMix(this.currentNightMix);
       this.applyNeonConfig();
@@ -1140,7 +1274,9 @@ export class NeonDioramaEngine {
     if (this.pinboardMat) {
       this.pinboardMat.color.copy(this.dayPinboardColor).lerp(this.nightPinboardColor, mix);
     }
+    this.libraryDoorController?.setNightMix(mix);
     this.dogController?.setNightMix(mix);
+    this.avatarController?.setNightMix(mix);
   }
 
   private applyNeonConfig(): void {
@@ -1155,6 +1291,7 @@ export class NeonDioramaEngine {
       (uniforms.lightDeskColor?.value as THREE.Color | undefined)?.set(this.neonConfig.deskColor);
       if (uniforms.lightDeskStrength) uniforms.lightDeskStrength.value = this.neonConfig.deskStrength;
     }
+    this.avatarController?.setNeonConfig(this.neonConfig);
   }
 
   public setNightMode(isNight: boolean): void {
@@ -1164,6 +1301,214 @@ export class NeonDioramaEngine {
   public setNeonConfig(next: DioramaNeonConfig): void {
     this.neonConfig = { ...next };
     this.applyNeonConfig();
+  }
+
+  public setAvatarConfig(next: StudyAvatarConfig, forceReloadCustom = false): void {
+    this.avatarConfig = {
+      ...next,
+      accessories: { ...next.accessories },
+    };
+    void this.avatarController?.setConfig(this.avatarConfig, forceReloadCustom);
+  }
+
+  public greetAvatar(): void {
+    this.avatarController?.greet();
+  }
+
+  public setKeyboardRoamEnabled(enabled: boolean): void {
+    this.keyboardRoamEnabled = enabled;
+    if (!enabled) {
+      this.pressedMoveKeys.clear();
+      if (this.wasKeyboardMoving) {
+        this.wasKeyboardMoving = false;
+        this.avatarController?.applyKeyboardMove(0, 0, false, 0.016);
+      }
+    }
+  }
+
+  public setCameraFollowAvatar(follow: boolean): void {
+    this.cameraFollowAvatar = follow;
+  }
+
+  public setAvatarExpression(mood: StudyAvatarExpressionMood, durationSec = 4.2): void {
+    this.avatarController?.setExpressionMood(mood, durationSec);
+  }
+
+  public getAvatarState(): AvatarRuntimeState | null {
+    return this.avatarController ? this.avatarController.getRuntimeState() : null;
+  }
+
+  public walkAvatarToSpot(spotId: StudyRoomSpotId): boolean {
+    if (!this.avatarController || !this.avatarController.isVisible()) {
+      if (spotId === "dog" && this.dogController) {
+        this.dogController.pet();
+        this.callbacks.onDogPetted?.();
+        return true;
+      }
+      return false;
+    }
+    const dogPos = this.dogController
+      ? this.dogController.getWorldPosition(this.lastDogWorldPos)
+      : undefined;
+    return this.avatarController.walkToSpot(spotId, dogPos);
+  }
+
+  public summonDogToAvatar(): boolean {
+    if (!this.dogController) return false;
+    let targetWorld: THREE.Vector3;
+    if (this.avatarController && this.avatarController.isVisible()) {
+      const avWorld = this.avatarController.getWorldPosition(this.tmpAvatarWorld);
+      const st = this.avatarController.getRuntimeState();
+      targetWorld = new THREE.Vector3(
+        avWorld.x + Math.sin(st.yaw) * 1.15,
+        this.dogController.getFloorY(),
+        avWorld.z + Math.cos(st.yaw) * 1.15,
+      );
+    } else {
+      targetWorld = new THREE.Vector3(0.4, this.dogController.getFloorY(), -0.5);
+    }
+    const ok = this.dogController.summonToWorldPoint(targetWorld);
+    if (ok) {
+      this.callbacks.onDogSummoned?.();
+    }
+    return ok;
+  }
+
+  public triggerNearbyInteract(): StudyRoomSpotId | null {
+    const hint = this.computeNearbyInteractHint();
+    if (!hint) return null;
+    const state = this.avatarController?.getRuntimeState();
+    if (state && !state.isWalking && state.activeSpot === hint.spotId) {
+      if (hint.spotId === "pinboard") {
+        this.focusView("pinboard");
+      } else if (hint.spotId === "tv_spot") {
+        this.focusView("tv");
+      } else if (hint.spotId === "chess_table") {
+        this.callbacks.onAvatarSpotArrived?.("chess_table");
+      } else if (hint.spotId === "dog") {
+        this.walkAvatarToSpot("dog");
+      } else if (hint.spotId === "library_door") {
+        this.callbacks.onHotspotClick?.("libraryDoor");
+      }
+      return hint.spotId;
+    }
+    if (hint.spotId === "library_door") {
+      this.callbacks.onHotspotClick?.("libraryDoor");
+      return hint.spotId;
+    }
+    this.walkAvatarToSpot(hint.spotId);
+    return hint.spotId;
+  }
+
+  /**
+   * Plays the natural Study Room -> 3D Library doorway sequence:
+   * 1) Companion walks briskly to the dark-walnut Library Door (unless already there or hidden)
+   * 2) Walnut door swings smoothly outward revealing warm sunlit bookstore glow
+   * 3) Camera glides smoothly toward the open doorway while triggering the warm crossfade switch
+   */
+  public enterLibraryThroughDoor(onReadyToSwitch: () => void): void {
+    if (this.disposed) return;
+    if (this.libraryPortalPhase === "opening" || this.libraryPortalPhase === "entering") {
+      return;
+    }
+    if (this.libraryPortalPhase === "walking") {
+      // Second click while walking skips remaining footsteps and swings the door open right away
+      this.pendingLibrarySwitch = onReadyToSwitch;
+      this.beginLibraryDoorOpenSequence();
+      return;
+    }
+
+    this.pendingLibrarySwitch = onReadyToSwitch;
+    this.pressedMoveKeys.clear();
+    if (this.cameraView !== "overview") {
+      this.returnToOverview();
+    }
+    this.emitHover(null);
+
+    if (this.avatarController && this.avatarController.isVisible()) {
+      const st = this.avatarController.getRuntimeState();
+      const [doorX, , doorZ] = STUDY_LIBRARY_DOOR_SPEC.avatarStandLocal;
+      const dist = Math.hypot(st.localX - doorX, st.localZ - doorZ);
+      this.avatarController.setExpressionMood("happy", 3.6);
+
+      if (dist <= 0.95) {
+        this.beginLibraryDoorOpenSequence();
+        return;
+      }
+
+      this.libraryPortalPhase = "walking";
+      this.callbacks.onLibraryPortalPhase?.("walking");
+      const started = this.walkAvatarToSpot("library_door");
+      if (!started) {
+        this.beginLibraryDoorOpenSequence();
+        return;
+      }
+      if (this.libraryPortalWalkTimeout !== null) {
+        window.clearTimeout(this.libraryPortalWalkTimeout);
+      }
+      this.libraryPortalWalkTimeout = window.setTimeout(() => {
+        this.libraryPortalWalkTimeout = null;
+        if (!this.disposed && this.libraryPortalPhase === "walking") {
+          this.beginLibraryDoorOpenSequence();
+        }
+      }, 2100);
+      return;
+    }
+
+    this.beginLibraryDoorOpenSequence();
+  }
+
+  private beginLibraryDoorOpenSequence(): void {
+    if (this.disposed) return;
+    if (this.libraryPortalWalkTimeout !== null) {
+      window.clearTimeout(this.libraryPortalWalkTimeout);
+      this.libraryPortalWalkTimeout = null;
+    }
+    this.libraryPortalPhase = "opening";
+    this.libraryDoorOpenTimer = 0;
+    this.libraryPortalEntered = false;
+    this.callbacks.onLibraryPortalPhase?.("opening");
+
+    if (this.libraryDoorController) {
+      const portalCenter = this.libraryDoorController.getPortalWorldCenter(this.tmpPortalWorld);
+      this.desiredLookAt.set(portalCenter.x, portalCenter.y + 0.08, portalCenter.z + 0.45);
+      this.desiredCamPos.set(portalCenter.x + 0.55, portalCenter.y + 0.34, portalCenter.z - 3.35);
+    }
+  }
+
+  private computeNearbyInteractHint(): NearbyInteractHint | null {
+    if (
+      !this.avatarController ||
+      !this.avatarController.isVisible() ||
+      !this.roomRoot ||
+      (this.cameraView !== "overview" && this.cameraView !== "avatar")
+    ) {
+      return null;
+    }
+    const st = this.avatarController.getRuntimeState();
+    let dogLocalX: number | undefined;
+    let dogLocalZ: number | undefined;
+    if (this.dogController) {
+      const dw = this.dogController.getWorldPosition(this.lastDogWorldPos);
+      dogLocalX = dw.x - this.roomRoot.position.x;
+      dogLocalZ = dw.z - this.roomRoot.position.z;
+    }
+    return resolveNearbyInteractHint({
+      avatarLocalX: st.localX,
+      avatarLocalZ: st.localZ,
+      activeSpot: st.activeSpot,
+      isWalking: st.isWalking,
+      dogLocalX,
+      dogLocalZ,
+    });
+  }
+
+  private syncAvatarActivity(): void {
+    this.avatarController?.setActivity({
+      musicPlaying: Boolean(this.latestContent.soundPlaying || this.playingTrackId),
+      cameraView: this.cameraView,
+      recentBookTitle: this.latestContent.recentBookTitle,
+    });
   }
 
   /** Live-update the 3 framed shelf photos (custom user uploads or default 点点读书 artwork). */
@@ -1226,6 +1571,7 @@ export class NeonDioramaEngine {
       this.monitorScreenMat.needsUpdate = true;
       oldMap?.dispose();
     }
+    this.syncAvatarActivity();
   }
 
   /** Toggle playback of one of the 5 clickable 3D song tracks on the laptop screen. */
@@ -1306,6 +1652,8 @@ export class NeonDioramaEngine {
     this.desiredLookAt.copy(pose.target);
     this.setOutlineVisibility(null);
     this.emitHover(null);
+    this.avatarController?.setHiddenForStationFocus(view === "monitor");
+    this.syncAvatarActivity();
     this.callbacks.onCameraViewChange?.(view);
   }
 
@@ -1315,6 +1663,8 @@ export class NeonDioramaEngine {
     this.cameraView = "overview";
     this.focusZoomDelta = 0;
     this.syncDesiredOverviewCamera();
+    this.avatarController?.setHiddenForStationFocus(false);
+    this.syncAvatarActivity();
     if (wasFocused) {
       this.callbacks.onCameraViewChange?.("overview");
     }
@@ -1419,6 +1769,25 @@ export class NeonDioramaEngine {
   }
 
   private computeStationFocusPose(view: Exclude<DioramaCameraView, "overview">): FocusPose | null {
+    if (view === "avatar") {
+      if (!this.avatarController || !this.avatarController.isVisible()) return null;
+      const anchor = this.avatarController.getFocusWorldAnchor();
+      const st = this.avatarController.getRuntimeState();
+      // Keep camera in the open cutaway side of the room so it never clips behind walls
+      const isChair = st.activeSpot === "chair";
+      const isBehindTv = st.activeSpot === "dog" || st.activeSpot === "tv_spot" || st.localZ < -0.9;
+      const dir = isChair
+        ? new THREE.Vector3(0.84, 0.2, 0.5).normalize()
+        : isBehindTv
+          ? new THREE.Vector3(0.58, 0.62, -0.52).normalize()
+          : new THREE.Vector3(0.68, 0.28, -0.68).normalize();
+      const dist = Math.max(2.1, (isChair ? 3.25 : 4.2) + this.focusZoomDelta);
+      return {
+        position: anchor.clone().addScaledVector(dir, dist),
+        target: anchor.clone().add(new THREE.Vector3(0, isChair ? -0.06 : -0.34, isChair ? 0.08 : 0)),
+      };
+    }
+
     const mesh = this.stationMeshes.get(view);
     if (!mesh) return null;
 
@@ -1569,6 +1938,7 @@ export class NeonDioramaEngine {
     if (this.interactiveRoots.length === 0) return null;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const hits = this.raycaster.intersectObjects(this.interactiveRoots, false);
+    let fallbackFurniture: DioramaHotspotId | null = null;
     for (const hit of hits) {
       // Strictly gate `deskShelfStuf` hits to ONLY the upper back-wall floating bookshelves
       // so the big TV stand, coffee table, chess pieces, and desk keyboard never trigger bookshelf!
@@ -1580,6 +1950,23 @@ export class NeonDioramaEngine {
       }
       const id = hit.object.userData.hotspotId as DioramaHotspotId | undefined;
       if (id) {
+        const isFurnitureSpot =
+          id === "chessTable" || id === "beanbag" || id === "bed" || id === "deskChair";
+        if (isFurnitureSpot) {
+          if (
+            id === "deskChair" &&
+            this.avatarController?.getRuntimeState().locomotionMode === "seated_chair"
+          ) {
+            continue;
+          }
+          if (
+            (this.cameraView === "overview" || this.cameraView === "avatar") &&
+            !fallbackFurniture
+          ) {
+            fallbackFurniture = id;
+          }
+          continue;
+        }
         // Ignore the roaming puppy while focused tightly on a screen so clicking outside returns cleanly to overview
         if (id === "dog" && this.cameraView !== "overview") {
           continue;
@@ -1591,10 +1978,15 @@ export class NeonDioramaEngine {
         return id;
       }
     }
-    return null;
+    return fallbackFurniture;
   }
 
   private setOutlineVisibility(activeId: DioramaHotspotId | null): void {
+    this.libraryDoorController?.setHovered(
+      activeId === "libraryDoor" &&
+        this.cameraView === "overview" &&
+        this.libraryPortalPhase === "idle",
+    );
     for (const [id, linesList] of this.hoverOutlines.entries()) {
       const shouldShow =
         activeId === id &&
@@ -1655,6 +2047,7 @@ export class NeonDioramaEngine {
 
   private readonly onPointerDown = (ev: PointerEvent) => {
     if (ev.button !== 0 && ev.button !== 1 && ev.button !== 2) return;
+    if (this.libraryPortalPhase === "opening" || this.libraryPortalPhase === "entering") return;
     this.isDragging = true;
     this.dragMode = ev.button === 2 || ev.button === 1 || ev.shiftKey ? "pan" : "orbit";
     this.dragMoved = 0;
@@ -1726,12 +2119,27 @@ export class NeonDioramaEngine {
         // Clicking outside while focused smoothly glides back to room overview (exact Room_Portfolio UX)
         if (this.cameraView !== "overview") {
           this.returnToOverview();
-        } else {
+        } else if (!this.tryWalkAvatarAtPointer()) {
           this.trySummonDogAtPointer();
         }
       } else if (hitId === "dog") {
-        this.dogController?.pet();
-        this.callbacks.onDogPetted?.();
+        if (this.avatarController?.isVisible()) {
+          this.walkAvatarToSpot("dog");
+        } else {
+          this.dogController?.pet();
+          this.callbacks.onDogPetted?.();
+        }
+      } else if (hitId === "avatar") {
+        this.avatarController?.greet();
+        this.callbacks.onAvatarClicked?.();
+      } else if (hitId === "chessTable") {
+        this.walkAvatarToSpot("chess_table");
+      } else if (hitId === "beanbag") {
+        this.walkAvatarToSpot("beanbag");
+      } else if (hitId === "bed") {
+        this.walkAvatarToSpot("bed");
+      } else if (hitId === "deskChair") {
+        this.walkAvatarToSpot("chair");
       } else if (isMusicTrackId(hitId)) {
         if (this.cameraView !== "laptop") {
           this.focusView("laptop");
@@ -1765,6 +2173,7 @@ export class NeonDioramaEngine {
 
   private readonly onWheel = (ev: WheelEvent) => {
     ev.preventDefault();
+    if (this.libraryPortalPhase === "opening" || this.libraryPortalPhase === "entering") return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       this.pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1804,6 +2213,57 @@ export class NeonDioramaEngine {
     this.resetCamera();
   };
 
+  private static readonly MOVE_KEY_CODES = new Set([
+    "KeyW",
+    "KeyA",
+    "KeyS",
+    "KeyD",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "ShiftLeft",
+    "ShiftRight",
+  ]);
+
+  private isTypingInField(): boolean {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+  }
+
+  private readonly onKeyDown = (ev: KeyboardEvent) => {
+    if (!this.keyboardRoamEnabled || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (this.cameraView !== "overview" && this.cameraView !== "avatar") return;
+    if (this.isTypingInField()) return;
+
+    if (ev.code === "KeyE" && !ev.repeat) {
+      const triggered = this.triggerNearbyInteract();
+      if (triggered) {
+        ev.preventDefault();
+      }
+      return;
+    }
+
+    if (NeonDioramaEngine.MOVE_KEY_CODES.has(ev.code)) {
+      this.pressedMoveKeys.add(ev.code);
+      if (ev.code.startsWith("Arrow")) {
+        ev.preventDefault();
+      }
+    }
+  };
+
+  private readonly onKeyUp = (ev: KeyboardEvent) => {
+    if (NeonDioramaEngine.MOVE_KEY_CODES.has(ev.code)) {
+      this.pressedMoveKeys.delete(ev.code);
+    }
+  };
+
+  private readonly onWindowBlur = () => {
+    this.pressedMoveKeys.clear();
+  };
+
   private bindEvents(): void {
     const el = this.renderer.domElement;
     el.style.cursor = "grab";
@@ -1815,6 +2275,9 @@ export class NeonDioramaEngine {
     el.addEventListener("wheel", this.onWheel, { passive: false });
     el.addEventListener("dblclick", this.onDoubleClick);
     el.addEventListener("contextmenu", this.onContextMenu);
+    window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
+    window.addEventListener("blur", this.onWindowBlur);
   }
 
   private unbindEvents(): void {
@@ -1827,6 +2290,9 @@ export class NeonDioramaEngine {
     el.removeEventListener("wheel", this.onWheel);
     el.removeEventListener("dblclick", this.onDoubleClick);
     el.removeEventListener("contextmenu", this.onContextMenu);
+    window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
+    window.removeEventListener("blur", this.onWindowBlur);
   }
 
   private readonly tick = () => {
@@ -1843,14 +2309,32 @@ export class NeonDioramaEngine {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameTime) / 1000));
     this.lastFrameTime = nowMs;
 
-    // 1. Silky exponential camera flight for both Overview orbit/zoom & Station close-ups
-    const camSpeed = this.cameraView === "overview" ? 9.4 : 6.2;
+    // 1. Silky exponential camera flight for Overview orbit/zoom, Station close-ups & Library Door glide
+    const isDoorGlide =
+      this.libraryPortalPhase === "opening" || this.libraryPortalPhase === "entering";
+    const camSpeed = isDoorGlide ? 4.4 : this.cameraView === "overview" ? 9.4 : 6.2;
     const camDamp = 1 - Math.exp(-camSpeed * dt);
     this.currentCamPos.lerp(this.desiredCamPos, camDamp);
     this.currentLookAt.lerp(this.desiredLookAt, camDamp);
     this.camera.position.copy(this.currentCamPos);
     this.camera.lookAt(this.currentLookAt);
     this.camera.updateMatrixWorld();
+
+    // 1b. Animate the 3D walnut Library Door swing & seamless warm sunlit portal switch
+    if (isDoorGlide) {
+      this.libraryDoorOpenTimer += dt;
+      this.libraryDoorController?.setOpenProgress(Math.min(1, this.libraryDoorOpenTimer / 0.46));
+      if (!this.libraryPortalEntered && this.libraryDoorOpenTimer >= 0.38) {
+        this.libraryPortalEntered = true;
+        this.libraryPortalPhase = "entering";
+        this.callbacks.onLibraryPortalPhase?.("entering");
+      }
+      if (this.pendingLibrarySwitch && this.libraryDoorOpenTimer >= 0.62) {
+        const trigger = this.pendingLibrarySwitch;
+        this.pendingLibrarySwitch = null;
+        trigger();
+      }
+    }
 
     // Project 3D monitor, laptop, TV & pinboard frame corners to 2D viewport coordinates for embedded live UIs
     this.syncMonitorOverlayRect();
@@ -1888,13 +2372,132 @@ export class NeonDioramaEngine {
     this.updateAnalogClock();
 
     // 5. Companion 3D Golden Retriever roaming, floor ripple, and projected speech-bubble anchor
+    let dogWorldPos: THREE.Vector3 | undefined;
     if (this.dogController) {
       this.dogController.update(dt, this.camera);
+      dogWorldPos = this.dogController.getWorldPosition(this.lastDogWorldPos);
       this.syncDogScreenAnchor();
+    }
+
+    // 6. 3D VRM Study Companion room locomotion, poses, expressions, blinking, props & proximity hints
+    if (this.avatarController) {
+      if (
+        this.keyboardRoamEnabled &&
+        this.libraryPortalPhase === "idle" &&
+        this.avatarController.isVisible() &&
+        (this.cameraView === "overview" || this.cameraView === "avatar") &&
+        !this.isTypingInField()
+      ) {
+        const fwd =
+          (this.pressedMoveKeys.has("KeyW") || this.pressedMoveKeys.has("ArrowUp") ? 1 : 0) -
+          (this.pressedMoveKeys.has("KeyS") || this.pressedMoveKeys.has("ArrowDown") ? 1 : 0);
+        const right =
+          (this.pressedMoveKeys.has("KeyD") || this.pressedMoveKeys.has("ArrowRight") ? 1 : 0) -
+          (this.pressedMoveKeys.has("KeyA") || this.pressedMoveKeys.has("ArrowLeft") ? 1 : 0);
+        if (fwd !== 0 || right !== 0) {
+          this.camera.getWorldDirection(this.tmpCamForward);
+          this.tmpCamForward.y = 0;
+          if (this.tmpCamForward.lengthSq() < 1e-5) {
+            this.tmpCamForward.set(-1, 0, 1);
+          }
+          this.tmpCamForward.normalize();
+          this.tmpCamRight.crossVectors(this.tmpCamForward, this.tmpWorldUp).normalize();
+          const worldDirX = this.tmpCamForward.x * fwd + this.tmpCamRight.x * right;
+          const worldDirZ = this.tmpCamForward.z * fwd + this.tmpCamRight.z * right;
+          const sprint =
+            this.pressedMoveKeys.has("ShiftLeft") || this.pressedMoveKeys.has("ShiftRight");
+          this.avatarController.applyKeyboardMove(worldDirX, worldDirZ, sprint, dt);
+          this.wasKeyboardMoving = true;
+        } else if (this.wasKeyboardMoving) {
+          const stillBraking = this.avatarController.applyKeyboardMove(0, 0, false, dt);
+          if (!stillBraking) {
+            this.wasKeyboardMoving = false;
+          }
+        }
+      } else if (this.wasKeyboardMoving) {
+        const stillBraking = this.avatarController.applyKeyboardMove(0, 0, false, dt);
+        if (!stillBraking) {
+          this.wasKeyboardMoving = false;
+        }
+      }
+
+      this.avatarController.update(dt, dogWorldPos);
+
+      // Follow walking avatar smoothly in closeup ("avatar") or when overview follow toggle is on
+      if (this.avatarController.isVisible()) {
+        if (this.cameraView === "avatar") {
+          const pose = this.computeStationFocusPose("avatar");
+          if (pose) {
+            this.desiredCamPos.copy(pose.position);
+            this.desiredLookAt.copy(pose.target);
+          }
+        } else if (
+          this.cameraView === "overview" &&
+          this.libraryPortalPhase === "idle" &&
+          this.cameraFollowAvatar &&
+          !this.isDragging
+        ) {
+          const avWorld = this.avatarController.getWorldPosition(this.tmpAvatarWorld);
+          const clamped = clampTargetToRoomBounds(
+            { x: avWorld.x, y: this.defaultOverviewTarget.y, z: avWorld.z },
+            this.roomPanBounds,
+          );
+          const followDamp = 1 - Math.exp(-4.5 * dt);
+          this.overviewTarget.x = THREE.MathUtils.lerp(this.overviewTarget.x, clamped.x, followDamp);
+          this.overviewTarget.y = THREE.MathUtils.lerp(this.overviewTarget.y, clamped.y, followDamp);
+          this.overviewTarget.z = THREE.MathUtils.lerp(this.overviewTarget.z, clamped.z, followDamp);
+          this.syncDesiredOverviewCamera();
+        }
+      }
+
+      this.syncAvatarScreenAnchor();
+      this.syncAvatarStateAndProximity();
     }
 
     this.renderer.render(this.scene, this.camera);
   };
+
+  private syncAvatarStateAndProximity(): void {
+    if (!this.avatarController) return;
+    if (this.callbacks.onAvatarStateChange) {
+      const st = this.avatarController.getRuntimeState();
+      const stateKey = `${st.locomotionMode}|${st.activeSpot ?? ""}|${st.isWalking ? 1 : 0}`;
+      if (stateKey !== this.lastEmittedAvatarStateKey) {
+        this.lastEmittedAvatarStateKey = stateKey;
+        this.callbacks.onAvatarStateChange(st);
+      }
+    }
+    if (this.callbacks.onNearbyInteractChange) {
+      const hint = this.computeNearbyInteractHint();
+      const key = hint ? `${hint.spotId}|${hint.actionPrompt}` : null;
+      if (key !== this.lastEmittedNearbyKey) {
+        this.lastEmittedNearbyKey = key;
+        this.callbacks.onNearbyInteractChange(hint);
+      }
+    }
+  }
+
+  private tryWalkAvatarAtPointer(): boolean {
+    if (
+      !this.avatarController ||
+      !this.avatarController.isVisible() ||
+      !this.dogController ||
+      this.cameraView !== "overview"
+    ) {
+      return false;
+    }
+    const surfaces = [this.roomFurnitureMesh, this.deskShelfMesh, this.chairTopMesh].filter(
+      (m): m is THREE.Mesh => m !== null,
+    );
+    if (surfaces.length === 0) return false;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(surfaces, false);
+    const topHit = hits[0];
+    if (!topHit || !this.dogController.isPointOnOpenFloor(topHit.point)) {
+      return false;
+    }
+    return this.avatarController.walkToWorldPoint(topHit.point, true);
+  }
 
   private trySummonDogAtPointer(): boolean {
     if (!this.dogController || this.cameraView !== "overview") return false;
@@ -1936,6 +2539,35 @@ export class NeonDioramaEngine {
     }
     this.lastEmittedDogAnchor = anchor;
     this.callbacks.onDogScreenAnchor(anchor);
+  }
+
+  private syncAvatarScreenAnchor(): void {
+    if (!this.callbacks.onAvatarScreenAnchor) return;
+    if (
+      (this.cameraView !== "overview" && this.cameraView !== "avatar") ||
+      !this.avatarController ||
+      !this.avatarController.isVisible() ||
+      this.lastWidth <= 0 ||
+      this.lastHeight <= 0
+    ) {
+      if (this.lastEmittedAvatarAnchor !== null) {
+        this.lastEmittedAvatarAnchor = null;
+        this.callbacks.onAvatarScreenAnchor(null);
+      }
+      return;
+    }
+    const anchor = this.avatarController.getHeadScreenAnchor(this.camera, this.lastWidth, this.lastHeight);
+    const prev = this.lastEmittedAvatarAnchor;
+    if (
+      prev &&
+      prev.visible === anchor.visible &&
+      Math.abs(prev.x - anchor.x) < 0.6 &&
+      Math.abs(prev.y - anchor.y) < 0.6
+    ) {
+      return;
+    }
+    this.lastEmittedAvatarAnchor = anchor;
+    this.callbacks.onAvatarScreenAnchor(anchor);
   }
 
   private syncMonitorOverlayRect(): void {
@@ -2142,7 +2774,12 @@ export class NeonDioramaEngine {
     if (this.disposed) return;
     // Snapshot the settled 3D room before releasing WebGL so returning via Genie minimize stays 60fps
     // over a crisp frozen room frame while deferring WebGL re-init until after the 560ms Genie warp!
-    if (this.roomFurnitureMesh && this.lastWidth > 120 && this.lastHeight > 120) {
+    if (
+      this.libraryPortalPhase === "idle" &&
+      this.roomFurnitureMesh &&
+      this.lastWidth > 120 &&
+      this.lastHeight > 120
+    ) {
       try {
         this.renderer.render(this.scene, this.camera);
         const scale = Math.min(1, 960 / this.lastWidth);
@@ -2160,12 +2797,19 @@ export class NeonDioramaEngine {
       }
     }
     this.disposed = true;
+    if (this.libraryPortalWalkTimeout !== null) {
+      window.clearTimeout(this.libraryPortalWalkTimeout);
+      this.libraryPortalWalkTimeout = null;
+    }
+    this.pendingLibrarySwitch = null;
     this.stopMusic();
     window.cancelAnimationFrame(this.rafId);
     this.ro.disconnect();
     this.unbindEvents();
     this.dogController?.dispose();
     this.dogController = null;
+    this.avatarController?.dispose();
+    this.avatarController = null;
 
     for (const item of this.disposables) {
       try {

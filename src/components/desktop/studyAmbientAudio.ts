@@ -128,6 +128,54 @@ export function playWindowToggleSfx(opening: boolean): void {
   }
 }
 
+/** Soft warm brass latch click + gentle oak door swing when stepping between Study Room and 3D Library. */
+export function playLibraryDoorSfx(): void {
+  try {
+    const Ctor = getAudioContextCtor();
+    if (!Ctor) return;
+    const ctx = new Ctor();
+    const now = ctx.currentTime;
+
+    // 1. Tactile brass latch release click
+    const latch = ctx.createOscillator();
+    const latchGain = ctx.createGain();
+    latch.type = "triangle";
+    latch.frequency.setValueAtTime(520, now);
+    latch.frequency.exponentialRampToValueAtTime(190, now + 0.055);
+    latchGain.gain.setValueAtTime(0.11, now);
+    latchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    latch.connect(latchGain);
+    latchGain.connect(ctx.destination);
+    latch.start(now);
+    latch.stop(now + 0.08);
+
+    // 2. Warm wooden panel swoosh as door swings open
+    const noiseBuf = createPinkNoiseBuffer(ctx, 1);
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(280, now + 0.04);
+    filter.frequency.exponentialRampToValueAtTime(520, now + 0.38);
+    filter.Q.value = 1.4;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, now + 0.03);
+    nGain.gain.linearRampToValueAtTime(0.1, now + 0.14);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.44);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    src.start(now + 0.03);
+    src.stop(now + 0.46);
+
+    window.setTimeout(() => {
+      void ctx.close().catch(() => undefined);
+    }, 620);
+  } catch {
+    // Optional audio
+  }
+}
+
 interface ActiveVoice {
   stop: () => void;
 }

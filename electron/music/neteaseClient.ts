@@ -50,6 +50,13 @@ export interface NeteasePlaylistDetail extends NeteasePlaylistSummary {
   tracks: NeteaseTrackSummary[];
 }
 
+export interface NeteaseRecommendResult {
+  id: string;
+  name: string;
+  tracks: NeteaseTrackSummary[];
+  isPersonalized: boolean;
+}
+
 export interface NeteaseQrStartResult {
   unikey: string;
   qrUrl: string;
@@ -423,6 +430,81 @@ export class NeteaseMusicClient {
       creatorName: pl.creator?.nickname,
       description: pl.description || undefined,
       tracks,
+    };
+  }
+
+  async getRecommendedSongs(cookie = ""): Promise<NeteaseRecommendResult> {
+    if (cookie.trim()) {
+      try {
+        const { data } = await this.postWeapi<{
+          code?: number;
+          data?: {
+            dailySongs?: Array<Parameters<NeteaseMusicClient["mapRawSong"]>[0]>;
+          };
+          recommend?: Array<Parameters<NeteaseMusicClient["mapRawSong"]>[0]>;
+        }>("/weapi/v3/discovery/recommend/songs", {}, cookie);
+        const raw = data?.data?.dailySongs ?? data?.recommend ?? [];
+        if (data?.code === 200 && Array.isArray(raw) && raw.length > 0) {
+          const tracks = raw
+            .map((s) => this.mapRawSong(s))
+            .filter((t): t is NeteaseTrackSummary => t !== null);
+          if (tracks.length > 0) {
+            return {
+              id: "__netease_daily_recommend__",
+              name: "每日推荐",
+              tracks,
+              isPersonalized: true,
+            };
+          }
+        }
+      } catch {
+        // Fall through to public recommendations if session expired or unavailable
+      }
+    }
+
+    try {
+      const { data } = await this.postWeapi<{
+        code?: number;
+        result?: Array<{
+          picUrl?: string;
+          song?: Parameters<NeteaseMusicClient["mapRawSong"]>[0];
+        }>;
+      }>("/weapi/personalized/newsong", { type: "recommend", limit: 30, areaId: 0 }, cookie);
+      if (data?.code === 200 && Array.isArray(data.result) && data.result.length > 0) {
+        const tracks = data.result
+          .map((item) => {
+            if (!item?.song) return null;
+            const rawSong = item.picUrl
+              ? {
+                  ...item.song,
+                  album: {
+                    ...item.song.album,
+                    picUrl: item.song.album?.picUrl ?? item.picUrl,
+                  },
+                }
+              : item.song;
+            return this.mapRawSong(rawSong);
+          })
+          .filter((t): t is NeteaseTrackSummary => t !== null);
+        if (tracks.length > 0) {
+          return {
+            id: "__netease_daily_recommend__",
+            name: "推荐音乐",
+            tracks,
+            isPersonalized: false,
+          };
+        }
+      }
+    } catch {
+      // Fall through to hot chart fallback
+    }
+
+    const fallback = await this.getPlaylistDetail("3778678", cookie);
+    return {
+      id: "__netease_daily_recommend__",
+      name: "热歌推荐",
+      tracks: fallback.tracks,
+      isPersonalized: false,
     };
   }
 

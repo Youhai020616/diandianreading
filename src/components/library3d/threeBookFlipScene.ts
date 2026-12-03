@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import type { BookGuideContent } from "../../types/desktop";
 import type { Library3DBook } from "./libraryBookModel";
 import { BookFoleyAudio } from "./bookFoleyAudio";
 import {
@@ -12,11 +13,25 @@ import {
 export interface GuideBookPageContent {
   kind: "front-cover" | "title-page" | "guide" | "cta" | "back-cover";
   label: string;
+  /** Concise label displayed on the bottom spread pill for the spread containing this right-hand page. */
+  spreadLabel?: string;
   eyebrow?: string;
   heading?: string;
+  tagline?: string;
+  tags?: readonly string[];
   paragraphs?: readonly string[];
+  items?: ReadonlyArray<{ title: string; detail: string }>;
+  tocItems?: readonly string[];
+  quoteBox?: { text: string; caption?: string };
+  footnote?: string;
+  loading?: boolean;
   metaRows?: ReadonlyArray<{ label: string; value: string }>;
   pageNumber?: number;
+}
+
+export interface BuildGuideBookSheetsOptions {
+  guide?: BookGuideContent | null;
+  loading?: boolean;
 }
 
 export interface GuideBookSheetSpec {
@@ -56,40 +71,99 @@ function wrapTextLines(
   maxLines: number,
 ): string[] {
   const clean = text.replace(/\s+/g, " ").trim();
-  if (!clean) return [];
-  const chars = Array.from(clean);
+  if (!clean || maxLines <= 0) return [];
+  // Keep ASCII word runs intact when wrapping mixed Chinese/English prose
+  const tokens = clean.match(/[A-Za-z0-9]+(?:['’.-][A-Za-z0-9]+)*\s*|./gu) ?? Array.from(clean);
   const lines: string[] = [];
   let line = "";
-  for (const ch of chars) {
-    const next = line + ch;
+  for (const token of tokens) {
+    const next = line + token;
     if (ctx.measureText(next).width > maxWidth && line.length > 0) {
-      lines.push(line);
-      line = ch;
+      lines.push(line.trimEnd());
+      line = token.trimStart();
       if (lines.length >= maxLines) {
-        lines[lines.length - 1] = `${lines[lines.length - 1]!.slice(0, -1)}…`;
+        const last = lines[lines.length - 1]!;
+        lines[lines.length - 1] = last.length > 1 ? `${last.slice(0, -1)}…` : `${last}…`;
         return lines;
+      }
+      // If a single long ASCII token exceeds maxWidth on its own, fall back to char splitting
+      while (ctx.measureText(line).width > maxWidth && line.length > 1) {
+        let cut = line.length - 1;
+        while (cut > 1 && ctx.measureText(line.slice(0, cut)).width > maxWidth) cut -= 1;
+        lines.push(line.slice(0, cut));
+        line = line.slice(cut);
+        if (lines.length >= maxLines) {
+          const last = lines[lines.length - 1]!;
+          lines[lines.length - 1] = last.length > 1 ? `${last.slice(0, -1)}…` : `${last}…`;
+          return lines;
+        }
       }
     } else {
       line = next;
     }
   }
-  if (line) lines.push(line);
+  if (line.trim()) lines.push(line.trimEnd());
   return lines;
 }
 
+function splitDescriptionParagraphs(raw: string, maxParagraphs = 3): string[] {
+  const trimmed = raw.replace(/\r\n/g, "\n").trim();
+  if (!trimmed) return [];
+  const explicit = trimmed
+    .split(/\n+/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  if (explicit.length >= 2) return explicit.slice(0, maxParagraphs);
+  const single = explicit[0] ?? trimmed;
+  if (single.length <= 96) return [single];
+  const sentences = single.match(/[^。！？!?]+[。！？!?]?/g)?.map((s) => s.trim()).filter(Boolean) ?? [single];
+  if (sentences.length <= 2) return [single];
+  const out: string[] = [];
+  let acc = "";
+  const target = Math.min(125, Math.max(58, Math.ceil(single.length / Math.min(maxParagraphs, 3))));
+  for (const s of sentences) {
+    if (acc && acc.length + s.length > target && out.length < maxParagraphs - 1) {
+      out.push(acc);
+      acc = s;
+    } else {
+      acc = acc ? `${acc}${s}` : s;
+    }
+  }
+  if (acc) out.push(acc);
+  return out.slice(0, maxParagraphs);
+}
+
+function formatGuideSourceFootnote(guide: BookGuideContent): string {
+  const parts: string[] = [];
+  if (guide.sources.includes("epub")) parts.push("本地 EPUB");
+  if (guide.sources.includes("online-meta")) parts.push("官方书目简介");
+  if (guide.sources.includes("llm")) parts.push("AI 深度整理（无结局剧透）");
+  if (parts.length === 0) return "点点 3D 书店 · 沉浸式导读本";
+  return `内容来源：${parts.join(" · ")}`;
+}
+
 /**
- * Builds rich, structured multi-sheet guide content for ANY book in the 3D bookshop
- * (live Discover bestsellers, curated classics, or local EPUBs) so clicking any book
- * immediately unfolds a tactile multi-page 3D guide booklet!
+ * Builds rich, substantive multi-sheet guide content for ANY book in the 3D bookshop
+ * (live Discover bestsellers, curated classics, or local EPUBs). Every page carries
+ * concrete book-specific synopsis, characters/themes, chapter TOC, or authentic excerpts
+ * with zero generic reading-tip boilerplate.
  */
-export function buildGuideBookSheets(book: Library3DBook): GuideBookSheetSpec[] {
+export function buildGuideBookSheets(
+  book: Library3DBook,
+  options: BuildGuideBookSheetsOptions = {},
+): GuideBookSheetSpec[] {
+  const { guide = null, loading = false } = options;
   const interiorPages: GuideBookPageContent[] = [];
 
-  // Page 1 (Left of Spread 1): Archival Title & Book Edition Dossier
+  const displayAuthor = book.author || guide?.enrichedMeta?.author || "";
+  const displayPublisher = book.publisher || guide?.enrichedMeta?.publisher || "";
+  const displayYear = book.publishedYear || guide?.enrichedMeta?.publishedYear || "";
+
+  // Page 1 (Left of Spread 1): Archival Title, Hook Tagline, Theme Pills & Edition Dossier
   const metaRows: Array<{ label: string; value: string }> = [];
-  if (book.author) metaRows.push({ label: "作者", value: book.author });
-  if (book.publisher) metaRows.push({ label: "出版", value: book.publisher });
-  if (book.publishedYear) metaRows.push({ label: "年份", value: book.publishedYear });
+  if (displayAuthor) metaRows.push({ label: "作者", value: displayAuthor });
+  if (displayPublisher) metaRows.push({ label: "出版", value: displayPublisher });
+  if (displayYear) metaRows.push({ label: "年份", value: displayYear });
   metaRows.push({
     label: "馆藏状态",
     value: book.canOpenInline
@@ -106,112 +180,373 @@ export function buildGuideBookSheets(book: Library3DBook): GuideBookSheetSpec[] 
     label: "扉页档案",
     eyebrow: "DIANDIAN READING GUIDE",
     heading: book.title,
-    paragraphs: book.subtitle ? [book.subtitle] : [],
+    tagline: guide?.tagline || book.subtitle || undefined,
+    tags: guide?.themes?.length ? guide.themes : undefined,
     metaRows,
   });
 
-  // Page 2+: Guide Introduction & Authentic Sample Chapters
   const customSamples = (book.samplePages ?? []).filter((p) => p.paragraphs.length > 0);
   const isRichCurated = customSamples.length >= 2 && !customSamples[0]!.heading?.startsWith("导读 · ");
 
   if (isRichCurated) {
-    // Include book blurb guide first, then authentic sample chapters!
-    if (book.description?.trim()) {
-      interiorPages.push({
-        kind: "guide",
-        label: "导读介绍",
-        eyebrow: "导读介绍 · OVERVIEW",
-        heading: `走进《${book.title}》`,
-        paragraphs: [
-          book.description.trim(),
-          `翻往下一页即可直接试读精选章节，也可以随时点击右上角「加入书单」或「问点点」展开深度共读。`,
-        ],
-      });
+    // Curated world classics with authentic sample chapters, enhanced by deep guide when available
+    const overviewParagraphs =
+      guide?.synopsis && guide.synopsis.length > 0
+        ? guide.synopsis
+        : book.description?.trim()
+          ? splitDescriptionParagraphs(book.description, 3)
+          : [`《${book.title}》是世界文学与思想史上的经典之作${displayAuthor ? `，由 ${displayAuthor} 创作` : ""}。`];
+
+    interiorPages.push({
+      kind: "guide",
+      label: "内容简介",
+      spreadLabel: "内容简介",
+      eyebrow: "内容简介 · WHAT IT'S ABOUT",
+      heading: "这本书讲了什么",
+      paragraphs: overviewParagraphs,
+      footnote: guide ? formatGuideSourceFootnote(guide) : "翻往下一页可直接试读精选章节",
+    });
+
+    if (guide && (guide.highlights.length > 0 || guide.whyRead.length > 0)) {
+      if (guide.highlights.length > 0) {
+        interiorPages.push({
+          kind: "guide",
+          label: "核心脉络",
+          eyebrow: "核心脉络 · KEY HIGHLIGHTS",
+          heading: "人物与核心看点",
+          items: guide.highlights.slice(0, 4),
+        });
+      }
+      if (guide.whyRead.length > 0) {
+        interiorPages.push({
+          kind: "guide",
+          label: "阅读看点",
+          spreadLabel: "核心脉络",
+          eyebrow: "写作特色 · WHY READ",
+          heading: "叙事风格与看点",
+          paragraphs: guide.whyRead.map((w) => `• ${w}`),
+        });
+      }
     }
+
     for (let i = 0; i < Math.min(6, customSamples.length); i++) {
       const sp = customSamples[i]!;
       interiorPages.push({
         kind: "guide",
         label: `节选 ${i + 1}`,
+        spreadLabel: `试读 ${Math.floor(i / 2) + 1}`,
         eyebrow: `馆藏试读 · EXCERPT 0${i + 1}`,
         heading: sp.heading || `《${book.title}》试读`,
         paragraphs: sp.paragraphs,
       });
     }
-  } else {
-    // Rich structured reading guide for live Discover bestsellers & local books
-    const introParagraphs: string[] = [];
-    if (book.description?.trim()) {
-      introParagraphs.push(book.description.trim());
+  } else if (guide) {
+    // Rich multi-source reading guide (EPUB + WeRead/Google Books + AI deep synthesis)
+    // Page 2 (Right of Spread 1): Substantive Synopsis ("What is this book actually about?")
+    interiorPages.push({
+      kind: "guide",
+      label: "内容简介",
+      spreadLabel: "内容简介",
+      eyebrow: "内容简介 · WHAT IT'S ABOUT",
+      heading: "这本书讲了什么",
+      paragraphs: guide.synopsis,
+      footnote: formatGuideSourceFootnote(guide),
+    });
+
+    // Spread 2: Key Highlights / Story Arc / Arguments (Left) + Writing Style / Opening Context (Right)
+    let tocPlaced = false;
+    let quotesPlaced = false;
+    let excerptPlaced = false;
+
+    // Page 3 (Left of Spread 2)
+    if (guide.highlights.length > 0) {
+      interiorPages.push({
+        kind: "guide",
+        label: "核心脉络",
+        eyebrow: "核心脉络 · KEY HIGHLIGHTS",
+        heading: "核心人物与看点",
+        items: guide.highlights.slice(0, 4),
+      });
+    } else if (guide.toc.length > 0) {
+      tocPlaced = true;
+      interiorPages.push({
+        kind: "guide",
+        label: "全书目录",
+        eyebrow: "章节目录 · TABLE OF CONTENTS",
+        heading: "全书目录节选",
+        tocItems: guide.toc.slice(0, 10),
+        footnote: "摘自本地 EPUB 目录结构",
+      });
+    } else if (guide.userQuotes && guide.userQuotes.length > 0) {
+      quotesPlaced = true;
+      interiorPages.push({
+        kind: "guide",
+        label: "我的书摘",
+        eyebrow: "馆藏笔记 · MY HIGHLIGHTS",
+        heading: "我在这本书留下的划线",
+        paragraphs: guide.userQuotes.map((q) => `「${q.quote}」`),
+      });
     } else {
-      introParagraphs.push(
-        `《${book.title}》是点点 3D 书店为你精选上架的真实馆藏书目${book.author ? `，由 ${book.author} 创作` : ""}。`,
-      );
+      interiorPages.push({
+        kind: "guide",
+        label: "版本信息",
+        eyebrow: "书目档案 · EDITION NOTES",
+        heading: "版本与馆藏说明",
+        paragraphs: [
+          guide.enrichedMeta?.officialBlurb && guide.enrichedMeta.officialBlurb.length > 160
+            ? guide.enrichedMeta.officialBlurb.slice(140, 440)
+            : `《${book.title}》${displayAuthor ? `（${displayAuthor} 著）` : ""}${displayPublisher ? `由 ${displayPublisher} 出版` : ""}。`,
+          book.canOpenInline
+            ? "完整 EPUB 正文已保存在本地书房，点击右上角「翻开全本阅读」即可开始精读。"
+            : "点击右上角「下载并阅读」收进本地书房后，将自动读取真实章节目录与正文试读。",
+        ],
+      });
     }
-    introParagraphs.push(
-      book.canOpenInline
-        ? "这本书的完整 EPUB 已经在你的本地书房中，看完导读后可直接点右上角「翻开全本阅读」进入沉浸式双页精读。"
-        : book.zlibBook
-          ? "点右上角「下载并阅读」即可直接把完整版电子书收进本地书房，立即打开正文、做划线批注并联动点点 AI 共读。"
-          : "点右上角「获取全本」即可一键检索完整电子书，下载后会自动入藏你的个人书房与 3D 书架。",
-    );
+
+    // Page 4 (Right of Spread 2)
+    const hasDedicatedExcerptSpread =
+      guide.excerpt?.source === "epub" &&
+      (guide.whyRead.length > 0 || (guide.toc.length > 0 && !tocPlaced));
+
+    if (guide.whyRead.length > 0) {
+      const inlineContextBox =
+        !hasDedicatedExcerptSpread && guide.excerpt && guide.excerpt.paragraphs.length > 0
+          ? {
+              caption: guide.excerpt.heading || "开篇情境",
+              text: guide.excerpt.paragraphs.join(" "),
+            }
+          : undefined;
+      if (inlineContextBox) excerptPlaced = true;
+
+      interiorPages.push({
+        kind: "guide",
+        label: "读前看点",
+        spreadLabel: "核心脉络",
+        eyebrow: "写作特色 · WHY READ",
+        heading: "叙事风格与读前看点",
+        paragraphs: guide.whyRead.map((w) => `• ${w}`),
+        quoteBox: inlineContextBox,
+        footnote: book.canOpenInline
+          ? "完整正文已就绪 · 右上角可翻开全本阅读"
+          : "右上角可一键下载全本或加入书单",
+      });
+    } else if (guide.excerpt && guide.excerpt.paragraphs.length > 0 && !hasDedicatedExcerptSpread) {
+      excerptPlaced = true;
+      interiorPages.push({
+        kind: "guide",
+        label: guide.excerpt.source === "epub" ? "正文试读" : "开篇看点",
+        spreadLabel: tocPlaced ? "目录试读" : "正文试读",
+        eyebrow: guide.excerpt.source === "epub" ? "正文试读 · FIRST CHAPTER" : "开篇情境 · OPENING",
+        heading: guide.excerpt.heading || "开篇试读",
+        paragraphs: guide.excerpt.paragraphs,
+        footnote:
+          guide.excerpt.source === "epub"
+            ? "摘自本地 EPUB 正文开篇 · 右上角可翻开全本"
+            : "右上角可一键下载全本或加入书单",
+      });
+    } else if (guide.toc.length > 0 && !tocPlaced) {
+      tocPlaced = true;
+      interiorPages.push({
+        kind: "guide",
+        label: "全书目录",
+        spreadLabel: "全书目录",
+        eyebrow: "章节目录 · TABLE OF CONTENTS",
+        heading: "全书目录节选",
+        tocItems: guide.toc.slice(0, 10),
+        footnote: "摘自本地 EPUB 目录结构",
+      });
+    } else {
+      interiorPages.push({
+        kind: "guide",
+        label: "继续阅读",
+        spreadLabel: "阅读入口",
+        eyebrow: "NEXT STEP · 阅读入口",
+        heading: book.canOpenInline ? "本地全本已就绪" : "收进书房继续精读",
+        paragraphs: [
+          book.canOpenInline
+            ? `《${book.title}》的完整正文已在本地书房，点击右上角「翻开全本阅读」即可沉浸精读。`
+            : `对《${book.title}》感兴趣的话，点击右上角「${book.zlibBook ? "下载并阅读" : "获取全本"}」即可收进个人书房，或先加入书单收藏。`,
+        ],
+      });
+    }
+
+    // Optional Spread 3 (Pages 5–6): Real Local EPUB TOC + Opening Chapter Excerpt (or User Highlights)
+    if (!excerptPlaced && guide.excerpt && guide.excerpt.paragraphs.length > 0) {
+      if (guide.toc.length > 0 && !tocPlaced) {
+        tocPlaced = true;
+        interiorPages.push({
+          kind: "guide",
+          label: "全书目录",
+          eyebrow: "章节目录 · TABLE OF CONTENTS",
+          heading: "全书目录节选",
+          tocItems: guide.toc.slice(0, 10),
+          footnote: "摘自本地 EPUB 真实目录",
+        });
+        interiorPages.push({
+          kind: "guide",
+          label: "正文试读",
+          spreadLabel: "目录试读",
+          eyebrow: "正文试读 · FIRST CHAPTER",
+          heading: guide.excerpt.heading || "正文开篇试读",
+          paragraphs: guide.excerpt.paragraphs,
+          footnote: "摘自本地 EPUB 正文开篇 · 右上角可翻开全本",
+        });
+      } else if (guide.userQuotes && guide.userQuotes.length > 0 && !quotesPlaced) {
+        quotesPlaced = true;
+        interiorPages.push({
+          kind: "guide",
+          label: "我的书摘",
+          eyebrow: "馆藏笔记 · MY HIGHLIGHTS",
+          heading: "我的划线摘录",
+          paragraphs: guide.userQuotes.map((q) => `「${q.quote}」`),
+        });
+        interiorPages.push({
+          kind: "guide",
+          label: "正文试读",
+          spreadLabel: "书摘试读",
+          eyebrow: "正文试读 · FIRST CHAPTER",
+          heading: guide.excerpt.heading || "正文开篇试读",
+          paragraphs: guide.excerpt.paragraphs,
+          footnote: "摘自本地 EPUB 正文开篇",
+        });
+      } else {
+        // Split opening excerpt cleanly across two readable pages!
+        const paras = guide.excerpt.paragraphs;
+        const mid = Math.max(1, Math.ceil(paras.length / 2));
+        const firstHalf = paras.slice(0, mid);
+        const secondHalf = paras.slice(mid);
+        interiorPages.push({
+          kind: "guide",
+          label: "正文试读",
+          eyebrow: "正文试读 · EXCERPT",
+          heading: guide.excerpt.heading || "正文开篇试读",
+          paragraphs: firstHalf,
+          footnote: "摘自本地 EPUB 正文开篇",
+        });
+        interiorPages.push({
+          kind: "guide",
+          label: "试读续页",
+          spreadLabel: "正文试读",
+          eyebrow: "正文试读 · CONTINUED",
+          heading: secondHalf.length > 0 ? "接上页" : "进入全本阅读",
+          paragraphs:
+            secondHalf.length > 0
+              ? secondHalf
+              : [`《${book.title}》的完整正文已在本地书房，点击右上角「翻开全本阅读」继续阅读完整章节。`],
+          footnote: "右上角可一键翻开完整 EPUB 正文",
+        });
+      }
+      excerptPlaced = true;
+    } else if (guide.toc.length > 0 && !tocPlaced && guide.userQuotes && guide.userQuotes.length > 0 && !quotesPlaced) {
+      interiorPages.push({
+        kind: "guide",
+        label: "全书目录",
+        eyebrow: "章节目录 · TABLE OF CONTENTS",
+        heading: "全书目录节选",
+        tocItems: guide.toc.slice(0, 10),
+      });
+      interiorPages.push({
+        kind: "guide",
+        label: "我的书摘",
+        spreadLabel: "目录书摘",
+        eyebrow: "馆藏笔记 · MY HIGHLIGHTS",
+        heading: "我的划线摘录",
+        paragraphs: guide.userQuotes.map((q) => `「${q.quote}」`),
+      });
+    }
+  } else if (loading) {
+    // Immediate first-frame layout while real guide is loading (~0.3–1.8s on first visit, <5ms on cache hit)
+    const initialParagraphs = book.description?.trim()
+      ? splitDescriptionParagraphs(book.description, 3)
+      : [`正在整理《${book.title}》的故事主线、核心内容与看点，请稍候片刻…`];
 
     interiorPages.push({
       kind: "guide",
-      label: "导读介绍",
-      eyebrow: "导读介绍 · READING GUIDE",
-      heading: `关于《${book.title}》`,
-      paragraphs: introParagraphs,
+      label: "内容简介",
+      spreadLabel: "内容简介",
+      eyebrow: "内容简介 · LOADING GUIDE",
+      heading: "这本书讲了什么",
+      paragraphs: initialParagraphs,
+      loading: !book.description?.trim(),
+      footnote: "正在检索本书简介与深度导读…",
     });
 
     interiorPages.push({
       kind: "guide",
-      label: "阅读线索",
-      eyebrow: "阅读线索 · KEY ANGLES",
-      heading: "读前切入与脉络",
+      label: "核心脉络",
+      eyebrow: "核心脉络 · LOADING",
+      heading: "核心人物与看点",
+      paragraphs: [`正在梳理《${book.title}》的人物关系、章节结构与核心要点…`],
+      loading: true,
+    });
+
+    interiorPages.push({
+      kind: "guide",
+      label: "读前看点",
+      spreadLabel: "核心脉络",
+      eyebrow: "写作特色 · LOADING",
+      heading: "叙事风格与读前看点",
+      paragraphs: ["正在整理本作的写作风格、情感基调与开篇情境…"],
+      loading: true,
+    });
+  } else {
+    // Synchronous fallback (e.g., before async guide or in unit tests) — strictly factual, zero generic coaching filler
+    const blurbParagraphs = book.description?.trim()
+      ? splitDescriptionParagraphs(book.description, 3)
+      : [
+          `《${book.title}》${displayAuthor ? `由 ${displayAuthor} 创作` : ""}${displayPublisher ? `，${displayPublisher}${displayYear ? `（${displayYear}）` : ""}出版` : ""}。`,
+        ];
+
+    interiorPages.push({
+      kind: "guide",
+      label: "内容简介",
+      spreadLabel: "内容简介",
+      eyebrow: "内容简介 · OVERVIEW",
+      heading: "这本书讲了什么",
+      paragraphs: blurbParagraphs,
+    });
+
+    interiorPages.push({
+      kind: "guide",
+      label: "书目档案",
+      eyebrow: "馆藏详情 · EDITION",
+      heading: "版本与内容说明",
       paragraphs: [
-        `1. 带着核心问题翻开：试着先留意${book.author ? `${book.author}在` : ""}全书开篇抛出的核心命题与叙事视角，观察作者如何一步步展开论证或人物命运。`,
-        "2. 边读边留痕：遇到击中你的段落随时划线写下当下感想，点点会自动汇总到你的「书摘笔记」与每日知识回顾中。",
-        `3. 对话式深读：点击右上角「问点点」，可以让 AI 立即为你梳理《${book.title}》的全书章节结构、核心概念与延展书单。`,
+        book.canOpenInline
+          ? `《${book.title}》完整电子书已收录在本地书房（${book.format}），可随时读取目录与正文开篇。`
+          : `《${book.title}》收录于点点 3D 书店馆藏${displayAuthor ? `，作者：${displayAuthor}` : ""}。`,
+        book.highlightCount > 0
+          ? `你在这本书下已经积累了 ${book.highlightCount} 条划线笔记。`
+          : "打开本书导读时会自动检索官方简介与内容脉络。",
       ],
     });
 
     interiorPages.push({
-      kind: "guide",
-      label: "共读提示",
-      eyebrow: "共读思考 · REFLECTION",
-      heading: "推荐共读问题",
+      kind: "cta",
+      label: "全本阅读",
+      spreadLabel: "馆藏入口",
+      eyebrow: "NEXT STEP · 继续阅读",
+      heading: book.canOpenInline ? "完整全本已就绪" : "把这本书收进书房",
       paragraphs: [
-        `• 《${book.title}》最想回应的时代背景或人生处境是什么？`,
-        "• 书中有哪一个观点或片段，与你过去的经验产生了强烈共鸣或反差？",
-        "• 如果要把这本书浓缩成三句话推荐给朋友，你会怎么讲述它的价值？",
+        book.canOpenInline
+          ? `《${book.title}》的完整正文已在本地馆藏，点击右上角「翻开全本阅读」即可开启沉浸精读。`
+          : `点击右上角「${book.zlibBook ? "下载并阅读" : "获取全本"}」即可获取完整电子书，或先点击「加入书单」留存在书店书单里。`,
       ],
     });
   }
 
-  // Closing CTA interior page (ensuring even count of interior pages before Back Cover!)
-  interiorPages.push({
-    kind: "cta",
-    label: "全本阅读",
-    eyebrow: "NEXT STEP · 继续阅读",
-    heading: book.canOpenInline ? "完整全本已就绪" : "把这本书收进书房",
-    paragraphs: [
-      book.canOpenInline
-        ? `《${book.title}》的完整正文已在本地馆藏，点击右上角「翻开全本阅读」即可开启沉浸精读与 AI 伴读。`
-        : `喜欢《${book.title}》的导读吗？点击右上角「${book.zlibBook ? "下载并阅读" : "获取全本"}」即可获取完整电子书，或先点击「加入书单」留存在书店书单里。`,
-    ],
-  });
-
-  // Pad to an even number of interior pages so every open spread has balanced left & right pages
+  // Ensure an even number of interior pages so every open spread has balanced left & right pages
   if (interiorPages.length % 2 !== 0) {
     interiorPages.push({
-      kind: "guide",
-      label: "阅读笔记",
-      eyebrow: "NOTES · 留白页",
-      heading: "此刻的阅读随想",
+      kind: "cta",
+      label: "继续阅读",
+      spreadLabel: "全本入口",
+      eyebrow: "NEXT STEP · 继续阅读",
+      heading: book.canOpenInline ? "完整全本已就绪" : "收进书房开始阅读",
       paragraphs: [
-        "好书往往从合上导读的那一刻真正开始。",
-        `点击右上角「问点点」，与 AI 聊聊你对《${book.title}》的第一印象，或点击下方「封面 / 页码」自由翻阅每一页。`,
+        book.canOpenInline
+          ? `《${book.title}》的完整正文已在本地馆藏，点击右上角「翻开全本阅读」即可继续精读。`
+          : `点击右上角「${book.zlibBook ? "下载并阅读" : "获取全本"}」即可收进个人书房，或点击「加入书单」先收藏起来。`,
       ],
     });
   }
@@ -329,59 +664,91 @@ function createStudioPaperPageTexture(
   ctx.fillRect(padLeft, 106, textW, 1.5);
 
   if (content.kind === "title-page") {
-    // Elegant archival title & dossier page
+    // Elegant archival title, one-line hook, theme tags & edition dossier page
     ctx.textAlign = "left";
     ctx.fillStyle = "#9d6e35";
-    ctx.font = '700 20px "Courier New", monospace';
-    ctx.fillText(content.eyebrow || "DIANDIAN READING GUIDE", padLeft, 200);
+    ctx.font = '700 19px "Courier New", monospace';
+    ctx.fillText(content.eyebrow || "DIANDIAN READING GUIDE", padLeft, 184);
 
     ctx.fillStyle = "#221912";
     const titleChars = Array.from(book.title).length;
-    const titleSize = titleChars <= 8 ? 64 : titleChars <= 16 ? 50 : 40;
+    const titleSize = titleChars <= 8 ? 58 : titleChars <= 16 ? 46 : 38;
     ctx.font = `700 ${titleSize}px "Songti SC", "STSong", "Noto Serif SC", Georgia, serif`;
     const titleLines = wrapTextLines(ctx, book.title, textW, 3);
-    let y = 278;
+    let y = 252;
     for (const line of titleLines) {
       ctx.fillText(line, padLeft, y);
-      y += titleSize * 1.32;
+      y += titleSize * 1.28;
     }
 
-    if (book.subtitle) {
-      ctx.fillStyle = "rgba(74, 56, 38, 0.78)";
-      ctx.font = 'italic 26px "Songti SC", Georgia, serif';
-      const subLines = wrapTextLines(ctx, book.subtitle, textW, 2);
-      for (const sl of subLines) {
-        ctx.fillText(sl, padLeft, y + 6);
-        y += 38;
+    const hookText = content.tagline || book.subtitle || "";
+    if (hookText) {
+      y += 6;
+      ctx.font = '500 23px "Songti SC", "STSong", "PingFang SC", serif';
+      const hookLines = wrapTextLines(ctx, hookText, textW - 26, 3);
+      const blockHeight = Math.max(32, hookLines.length * 34);
+      ctx.fillStyle = "#b98948";
+      ctx.fillRect(padLeft, y - 14, 4, blockHeight);
+      ctx.fillStyle = "rgba(62, 46, 30, 0.88)";
+      for (const hl of hookLines) {
+        ctx.fillText(hl, padLeft + 20, y);
+        y += 34;
       }
     }
 
-    // Gold ornament line
-    y += 28;
-    ctx.fillStyle = "#b98948";
-    ctx.fillRect(padLeft, y, 96, 3);
-    y += 62;
+    const tags = (content.tags ?? []).slice(0, 4);
+    if (tags.length > 0) {
+      y += 14;
+      ctx.font = '600 19px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      let tx = padLeft;
+      const pillH = 34;
+      for (const tag of tags) {
+        const label = `# ${tag}`;
+        const pillW = Math.min(textW, Math.ceil(ctx.measureText(label).width) + 26);
+        if (tx + pillW > padLeft + textW) break;
+        ctx.fillStyle = "rgba(185, 137, 72, 0.11)";
+        ctx.strokeStyle = "rgba(164, 128, 82, 0.42)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(tx, y - pillH * 0.5, pillW, pillH, 17);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#7a5324";
+        ctx.fillText(label, tx + 13, y + 1);
+        tx += pillW + 10;
+      }
+      y += 34;
+    }
 
-    // Edition Dossier Table
+    // Gold ornament line
+    y += 16;
+    ctx.fillStyle = "#b98948";
+    ctx.fillRect(padLeft, y, 86, 3);
+    y += 46;
+
+    // Edition Dossier Table (adaptive spacing so rows never collide with colophon)
     const rows = content.metaRows ?? [];
+    const maxRowSpace = Math.max(220, H - 185 - y);
+    const rowStep = Math.min(56, Math.max(42, Math.floor(maxRowSpace / Math.max(1, rows.length))));
     for (const row of rows) {
+      if (y > H - 185) break;
       ctx.fillStyle = "rgba(126, 98, 66, 0.78)";
-      ctx.font = '600 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.font = '600 21px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       ctx.fillText(row.label, padLeft, y);
 
       ctx.fillStyle = "#2b2017";
-      ctx.font = '500 24px "Songti SC", "PingFang SC", serif';
-      ctx.fillText(row.value, padLeft + 140, y, textW - 140);
+      ctx.font = '500 23px "Songti SC", "PingFang SC", serif';
+      ctx.fillText(row.value, padLeft + 134, y, textW - 134);
 
       ctx.fillStyle = "rgba(164, 128, 82, 0.16)";
-      ctx.fillRect(padLeft, y + 26, textW, 1);
-      y += 60;
+      ctx.fillRect(padLeft, y + Math.round(rowStep * 0.44), textW, 1);
+      y += rowStep;
     }
 
     // Bottom quiet reading colophon
     ctx.fillStyle = "rgba(116, 90, 62, 0.65)";
-    ctx.font = '400 20px "Songti SC", "PingFang SC", serif';
-    ctx.fillText("点点 3D 书店 · 沉浸式翻页导读本", padLeft, H - 156);
+    ctx.font = '400 19px "Songti SC", "PingFang SC", serif';
+    ctx.fillText("点点 3D 书店 · 沉浸式翻页导读本", padLeft, H - 134);
   } else if (content.kind === "cta") {
     ctx.textAlign = "center";
     const cx = W * 0.5;
@@ -402,13 +769,13 @@ function createStudioPaperPageTexture(
     ctx.fillRect(cx - 48, 528, 96, 3);
 
     ctx.fillStyle = "#3d3023";
-    ctx.font = '400 28px "Songti SC", "PingFang SC", serif';
+    ctx.font = '400 27px "Songti SC", "PingFang SC", serif';
     let y = 602;
     for (const para of content.paragraphs ?? []) {
       const lines = wrapTextLines(ctx, para, textW - 40, 6);
       for (const line of lines) {
         ctx.fillText(line, cx, y);
-        y += 48;
+        y += 46;
       }
       y += 20;
     }
@@ -419,44 +786,165 @@ function createStudioPaperPageTexture(
     ctx.strokeRect(padLeft + 44, H - 290, textW - 88, 92);
     ctx.fillStyle = "#7a5425";
     ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText("右上角可一键下载/翻开全本或向点点 AI 提问", cx, H - 244, textW - 110);
+    ctx.fillText("右上角可一键下载/翻开全本或加入书单", cx, H - 244, textW - 110);
   } else {
-    // Rich Editorial Guide / Sample Chapter Page
+    // Rich Editorial Guide / Highlights / TOC / Excerpt Page
     ctx.textAlign = "left";
-    let y = 186;
+    let y = 172;
+    const bodyLimitY = content.footnote ? H - 152 : H - 128;
 
     if (content.eyebrow) {
       ctx.fillStyle = "#9d6e35";
-      ctx.font = '700 19px "Courier New", "PingFang SC", monospace';
+      ctx.font = '700 18px "Courier New", "PingFang SC", monospace';
       ctx.fillText(content.eyebrow, padLeft, y);
-      y += 58;
+      y += 50;
     }
 
     if (content.heading) {
       ctx.fillStyle = "#201710";
-      ctx.font = '700 40px "Songti SC", "STSong", "Noto Serif SC", Georgia, serif';
+      ctx.font = '700 38px "Songti SC", "STSong", "Noto Serif SC", Georgia, serif';
       const hLines = wrapTextLines(ctx, content.heading, textW, 2);
       for (const hl of hLines) {
         ctx.fillText(hl, padLeft, y);
-        y += 54;
+        y += 50;
       }
       ctx.fillStyle = "#b98948";
-      ctx.fillRect(padLeft, y - 10, 76, 3);
-      y += 42;
+      ctx.fillRect(padLeft, y - 10, 74, 3);
+      y += 36;
     }
 
-    ctx.fillStyle = "#2f241a";
-    ctx.font = '400 28px "Songti SC", "STSong", "PingFang SC", serif';
-    for (const para of content.paragraphs ?? []) {
-      const prefix = /^[•\d]/.test(para.trim()) ? "" : "　　";
-      const lines = wrapTextLines(ctx, `${prefix}${para}`, textW, 12);
-      for (const line of lines) {
-        if (y > H - 150) break;
-        ctx.fillText(line, padLeft, y);
-        y += 49;
+    if (content.items && content.items.length > 0) {
+      // Structured numbered editorial cards (Characters / Story Arc / Core Concepts)
+      const items = content.items.slice(0, 4);
+      const maxDetailLines = items.length >= 4 ? 3 : 4;
+      for (let idx = 0; idx < items.length; idx++) {
+        const item = items[idx]!;
+        if (y > bodyLimitY - 72) break;
+
+        // Number badge + bold subheading
+        const numLabel = `0${idx + 1}`;
+        ctx.fillStyle = "#b07b36";
+        ctx.font = '700 21px "Courier New", monospace';
+        ctx.fillText(numLabel, padLeft, y);
+
+        ctx.fillStyle = "#1e160f";
+        ctx.font = '700 26px "Songti SC", "STSong", "PingFang SC", serif';
+        ctx.fillText(item.title, padLeft + 44, y, textW - 44);
+        y += 38;
+
+        ctx.fillStyle = "#3a2d20";
+        ctx.font = '400 23px "Songti SC", "STSong", "PingFang SC", serif';
+        const dLines = wrapTextLines(ctx, item.detail, textW - 44, maxDetailLines);
+        for (const dl of dLines) {
+          if (y > bodyLimitY) break;
+          ctx.fillText(dl, padLeft + 44, y);
+          y += 35;
+        }
+
+        if (idx < items.length - 1 && y < bodyLimitY - 24) {
+          ctx.fillStyle = "rgba(164, 128, 82, 0.16)";
+          ctx.fillRect(padLeft + 44, y - 4, textW - 44, 1);
+          y += 24;
+        }
       }
-      y += 22;
-      if (y > H - 150) break;
+    } else if (content.tocItems && content.tocItems.length > 0) {
+      // Clean editorial Table of Contents extracted from real EPUB
+      const entries = content.tocItems.slice(0, 10);
+      const rowStep = Math.min(62, Math.max(46, Math.floor((bodyLimitY - y) / Math.max(1, entries.length))));
+      for (let i = 0; i < entries.length; i++) {
+        if (y > bodyLimitY) break;
+        const num = String(i + 1).padStart(2, "0");
+        ctx.fillStyle = "rgba(157, 110, 53, 0.82)";
+        ctx.font = '700 19px "Courier New", monospace';
+        ctx.fillText(num, padLeft, y);
+
+        ctx.fillStyle = "#261d14";
+        ctx.font = '500 24px "Songti SC", "STSong", "PingFang SC", serif';
+        ctx.fillText(entries[i]!, padLeft + 46, y, textW - 46);
+
+        ctx.fillStyle = "rgba(164, 128, 82, 0.16)";
+        ctx.fillRect(padLeft, y + Math.round(rowStep * 0.45), textW, 1);
+        y += rowStep;
+      }
+    } else {
+      // Flowing book prose paragraphs (Synopsis / Why Read / Opening Excerpt)
+      const paragraphs = content.paragraphs ?? [];
+      const hasQuoteBox = Boolean(content.quoteBox?.text);
+      const proseLimitY = hasQuoteBox ? Math.min(bodyLimitY - 230, 680) : bodyLimitY;
+
+      ctx.fillStyle = content.loading ? "rgba(92, 72, 50, 0.72)" : "#2c2117";
+      ctx.font = '400 26px "Songti SC", "STSong", "PingFang SC", serif';
+      for (const para of paragraphs) {
+        if (y > proseLimitY) break;
+        const trimmed = para.trim();
+        const isBullet = /^[•\d「]/.test(trimmed);
+        const prefix = isBullet ? "" : "　　";
+        const availLines = Math.max(1, Math.floor((proseLimitY - y) / 42) + 1);
+        const lines = wrapTextLines(ctx, `${prefix}${trimmed}`, textW, Math.min(12, availLines));
+        for (const line of lines) {
+          if (y > proseLimitY) break;
+          ctx.fillText(line, padLeft, y);
+          y += 42;
+        }
+        y += 16;
+      }
+
+      // Warm parchment callout card (Opening Context / Saved Quote)
+      if (content.quoteBox?.text && y < bodyLimitY - 110) {
+        y += 6;
+        const boxPadX = 24;
+        const boxPadY = 22;
+        const innerW = textW - boxPadX * 2 - 8;
+        ctx.font = '400 22.5px "Songti SC", "STSong", "PingFang SC", serif';
+        const maxBoxLines = Math.max(2, Math.min(6, Math.floor((bodyLimitY - y - 72) / 36)));
+        const qLines = wrapTextLines(ctx, content.quoteBox.text, innerW, maxBoxLines);
+        const captionH = content.quoteBox.caption ? 32 : 0;
+        const boxH = boxPadY * 2 + captionH + qLines.length * 36;
+
+        ctx.fillStyle = "rgba(185, 137, 72, 0.085)";
+        ctx.beginPath();
+        ctx.roundRect(padLeft, y, textW, boxH, 8);
+        ctx.fill();
+
+        ctx.fillStyle = "#b98948";
+        ctx.fillRect(padLeft, y + 10, 4, boxH - 20);
+
+        let qy = y + boxPadY + 10;
+        if (content.quoteBox.caption) {
+          ctx.fillStyle = "#91642d";
+          ctx.font = '700 18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          ctx.fillText(content.quoteBox.caption, padLeft + boxPadX, qy);
+          qy += 32;
+        }
+        ctx.fillStyle = "#36281b";
+        ctx.font = '400 22.5px "Songti SC", "STSong", "PingFang SC", serif';
+        for (const ql of qLines) {
+          ctx.fillText(ql, padLeft + boxPadX, qy);
+          qy += 36;
+        }
+        y += boxH + 14;
+      }
+
+      // Calm warm parchment skeleton lines while deep guide is loading
+      if (content.loading) {
+        const widths = [0.92, 0.84, 0.96, 0.68, 0.88, 0.76];
+        let sy = Math.max(y + 18, 460);
+        for (let i = 0; i < widths.length; i++) {
+          if (sy > bodyLimitY - 24) break;
+          ctx.fillStyle = i % 3 === 0 ? "rgba(164, 128, 82, 0.14)" : "rgba(164, 128, 82, 0.095)";
+          ctx.beginPath();
+          ctx.roundRect(padLeft, sy, Math.round(textW * widths[i]!), 18, 9);
+          ctx.fill();
+          sy += i === 2 ? 52 : 34;
+        }
+      }
+    }
+
+    if (content.footnote) {
+      ctx.fillStyle = "rgba(126, 98, 66, 0.64)";
+      ctx.font = '400 18px -apple-system, BlinkMacSystemFont, "PingFang SC", serif';
+      ctx.textAlign = "left";
+      ctx.fillText(content.footnote, padLeft, H - 116, textW);
     }
   }
 
@@ -493,8 +981,8 @@ interface PageRuntime {
  */
 export class ThreeBookFlipEngine {
   private readonly container: HTMLElement;
-  private readonly book: Library3DBook;
-  private readonly sheets: readonly GuideBookSheetSpec[];
+  private book: Library3DBook;
+  private sheets: readonly GuideBookSheetSpec[];
   private readonly callbacks: ThreeBookFlipCallbacks;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
@@ -509,6 +997,8 @@ export class ThreeBookFlipEngine {
   private readonly pages: PageRuntime[] = [];
   private readonly pickMeshes: THREE.Object3D[] = [];
   private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly pageDisposables: Array<{ dispose(): void }> = [];
+  private realCoverImage: HTMLImageElement | null = null;
 
   private targetPage = 0;
   private delayedPage = 0;
@@ -645,6 +1135,123 @@ export class ThreeBookFlipEngine {
     return this.sheets.length;
   }
 
+  /**
+   * Hot-swaps interior page textures in place when async rich book guide content arrives,
+   * preserving current spread, bone curvature, camera orbit, and loaded real cover art.
+   */
+  public updateSheets(nextSheets: readonly GuideBookSheetSpec[], updatedBook?: Library3DBook): void {
+    if (this.disposed || nextSheets.length === 0) return;
+    if (updatedBook) {
+      this.book = updatedBook;
+    }
+
+    if (nextSheets.length === this.pages.length) {
+      this.sheets = nextSheets;
+      for (let idx = 0; idx < nextSheets.length; idx++) {
+        const page = this.pages[idx]!;
+        const sheet = nextSheets[idx]!;
+        page.sheet = sheet;
+
+        if (sheet.front.kind !== "front-cover") {
+          const oldMap = page.frontMat.map;
+          const nextFront = createStudioPaperPageTexture(this.book, sheet.front, "front");
+          page.frontMat.map = nextFront;
+          page.frontMat.needsUpdate = true;
+          this.pageDisposables.push(nextFront);
+          if (oldMap) {
+            oldMap.dispose();
+            const pos = this.pageDisposables.indexOf(oldMap);
+            if (pos >= 0) this.pageDisposables.splice(pos, 1);
+          }
+        }
+        if (sheet.back.kind !== "back-cover") {
+          const oldMap = page.backMat.map;
+          const nextBack = createStudioPaperPageTexture(this.book, sheet.back, "back");
+          page.backMat.map = nextBack;
+          page.backMat.needsUpdate = true;
+          this.pageDisposables.push(nextBack);
+          if (oldMap) {
+            oldMap.dispose();
+            const pos = this.pageDisposables.indexOf(oldMap);
+            if (pos >= 0) this.pageDisposables.splice(pos, 1);
+          }
+        }
+      }
+      return;
+    }
+
+    // Sheet count grew/changed (e.g., local EPUB TOC + Chapter 1 excerpt spread added):
+    // Rebuild page stack cleanly while preserving current spread and already-loaded cover!
+    this.clearSkinnedPages();
+    this.sheets = nextSheets;
+    this.targetPage = Math.max(0, Math.min(this.sheets.length, this.targetPage));
+    this.delayedPage = Math.max(0, Math.min(this.sheets.length, this.delayedPage));
+    this.buildSkinnedPages();
+    if (this.realCoverImage) {
+      this.applyRealCoverImage(this.realCoverImage);
+    }
+
+    // Snap bone state for sheets that are already turned so there is no jarring re-flip
+    const bookClosed = this.delayedPage === 0 || this.delayedPage === this.sheets.length;
+    for (let i = 0; i < this.pages.length; i++) {
+      const p = this.pages[i]!;
+      const opened = this.delayedPage > i;
+      p.lastOpened = opened;
+      const stackRank = opened ? Math.max(0, this.delayedPage - 1 - i) : Math.max(0, i - this.delayedPage);
+      p.group.position.z = -stackRank * PAGE_DEPTH;
+      const sideSign = opened ? -1 : 1;
+      const fanRad = THREE.MathUtils.degToRad(stackRank * 0.72);
+      for (let b = 0; b < p.bones.length; b++) {
+        const bone = p.bones[b]!;
+        if (bookClosed) {
+          bone.rotation.y = b === 0 ? (opened ? -Math.PI : 0) : 0;
+        } else if (b === 0) {
+          bone.rotation.y = opened ? -Math.PI + 0.36 - fanRad : -0.36 + fanRad;
+        } else {
+          const restCurve = b <= 10 ? 0.046 : b <= 22 ? 0.007 : -0.025;
+          bone.rotation.y = sideSign * restCurve;
+        }
+        bone.rotation.x = 0;
+      }
+    }
+
+    this.callbacks.onPageChange?.(this.targetPage, this.sheets.length);
+  }
+
+  private clearSkinnedPages(): void {
+    for (const p of this.pages) {
+      this.pagesGroup.remove(p.group);
+    }
+    this.pages.length = 0;
+    this.pickMeshes.length = 0;
+    for (const d of this.pageDisposables) {
+      try {
+        d.dispose();
+      } catch {
+        // Ignore already-disposed resources
+      }
+    }
+    this.pageDisposables.length = 0;
+  }
+
+  private applyRealCoverImage(img: HTMLImageElement): void {
+    const coverPage = this.pages[0];
+    const backPage = this.pages[this.pages.length - 1];
+    if (coverPage) {
+      const realCoverTex = createStudioCoverTexture(img);
+      this.pageDisposables.push(realCoverTex);
+      coverPage.frontMat.map = realCoverTex;
+      coverPage.frontMat.needsUpdate = true;
+    }
+    if (backPage && backPage.sheet.back.kind === "back-cover") {
+      const matchedPalette = extractPaletteFromCoverImage(img, getBookBasePalette(this.book));
+      const realBackTex = createBookBackCoverTexture(this.book, matchedPalette);
+      this.pageDisposables.push(realBackTex);
+      backPage.backMat.map = realBackTex;
+      backPage.backMat.needsUpdate = true;
+    }
+  }
+
   public goToPage(nextPage: number): void {
     const clamped = Math.max(0, Math.min(this.sheets.length, nextPage));
     if (clamped === this.targetPage) return;
@@ -699,16 +1306,16 @@ export class ThreeBookFlipEngine {
 
   private buildSkinnedPages(): void {
     const sharedGeo = this.createSkinnedPageGeometry();
-    this.disposables.push(sharedGeo);
+    this.pageDisposables.push(sharedGeo);
 
     const edgeWhiteMat = new THREE.MeshStandardMaterial({ color: "#eee8dc", roughness: 0.88, metalness: 0 });
     const palette = getBookBasePalette(this.book);
     const spineEdgeMat = new THREE.MeshStandardMaterial({ color: palette.spine, roughness: 0.65, metalness: 0.04 });
-    this.disposables.push(edgeWhiteMat, spineEdgeMat);
+    this.pageDisposables.push(edgeWhiteMat, spineEdgeMat);
 
     const { colorMap: editorialFrontTex, foilMaskMap } = createEditorialFrontCoverMaps(this.book, palette);
     const backCoverTex = createBookBackCoverTexture(this.book, palette);
-    this.disposables.push(editorialFrontTex, foilMaskMap, backCoverTex);
+    this.pageDisposables.push(editorialFrontTex, foilMaskMap, backCoverTex);
 
     for (let idx = 0; idx < this.sheets.length; idx++) {
       const sheet = this.sheets[idx]!;
@@ -722,8 +1329,8 @@ export class ThreeBookFlipEngine {
         ? backCoverTex
         : createStudioPaperPageTexture(this.book, sheet.back, "back");
 
-      if (!isFrontCover) this.disposables.push(frontTex);
-      if (!isBackCover) this.disposables.push(backTex);
+      if (!isFrontCover) this.pageDisposables.push(frontTex);
+      if (!isBackCover) this.pageDisposables.push(backTex);
 
       const frontMat = new THREE.MeshStandardMaterial({
         map: frontTex,
@@ -735,7 +1342,7 @@ export class ThreeBookFlipEngine {
         roughness: isBackCover ? 0.4 : 0.78,
         metalness: isBackCover ? 0.06 : 0,
       });
-      this.disposables.push(frontMat, backMat);
+      this.pageDisposables.push(frontMat, backMat);
 
       const materials = [
         edgeWhiteMat,
@@ -803,22 +1410,8 @@ export class ThreeBookFlipEngine {
     try {
       const img = await loadImageElement(dataUrl);
       if (this.disposed) return;
-
-      const coverPage = this.pages[0];
-      const backPage = this.pages[this.pages.length - 1];
-      if (coverPage) {
-        const realCoverTex = createStudioCoverTexture(img);
-        this.disposables.push(realCoverTex);
-        coverPage.frontMat.map = realCoverTex;
-        coverPage.frontMat.needsUpdate = true;
-      }
-      if (backPage && backPage.sheet.back.kind === "back-cover") {
-        const matchedPalette = extractPaletteFromCoverImage(img, getBookBasePalette(this.book));
-        const realBackTex = createBookBackCoverTexture(this.book, matchedPalette);
-        this.disposables.push(realBackTex);
-        backPage.backMat.map = realBackTex;
-        backPage.backMat.needsUpdate = true;
-      }
+      this.realCoverImage = img;
+      this.applyRealCoverImage(img);
     } catch {
       // Keep crisp editorial cover
     }
@@ -1049,6 +1642,7 @@ export class ThreeBookFlipEngine {
     this.unbindEvents();
     this.foley.dispose();
     this.envRT.dispose();
+    this.clearSkinnedPages();
     for (const d of this.disposables) {
       try {
         d.dispose();

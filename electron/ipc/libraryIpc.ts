@@ -245,4 +245,27 @@ export function registerLibraryIpc(): void {
   ipc.handle("library:find-related-highlights", (_win, input: { text: string; limit?: number }) =>
     requireDb().findRelatedHighlights(String(input?.text ?? ""), input?.limit ?? 4),
   );
+
+  ipc.handle(
+    "library:get-book-guide",
+    async (
+      _win,
+      input: {
+        title: string;
+        author?: string;
+        publisher?: string;
+        publishedYear?: string;
+        isbn?: string;
+        description?: string;
+        filePath?: string;
+        bookId?: string;
+        forceRefresh?: boolean;
+      },
+    ) => {
+      if (!state.bookGuideService) {
+        throw new Error("导读服务未就绪");
+      }
+      return state.bookGuideService.getGuide(input);
+    },
+  );
 }

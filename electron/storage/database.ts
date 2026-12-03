@@ -68,6 +68,11 @@ export class KnowledgeDatabase {
     this.db.close();
   }
 
+  /** Underlying node:sqlite connection for isolated companion storage. */
+  getRawDb(): DatabaseSync {
+    return this.db;
+  }
+
   /** Expose a storage-module function as a method on this connection. */
   private bindDb<F extends (db: DatabaseSync, ...args: never[]) => unknown>(fn: F): BoundToDb<F> {
     return ((...args: never[]) => fn(this.db, ...args)) as BoundToDb<F>;

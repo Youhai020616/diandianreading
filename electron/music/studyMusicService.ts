@@ -1,7 +1,19 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { protocol, safeStorage, type CustomScheme } from "electron";
+import type {
+  BilibiliPlaylistDetail,
+  BilibiliPlaylistSummary,
+  BilibiliTrackSummary,
+  SpotifyDesktopControlAction,
+  SpotifyDesktopPlaybackState,
+  SpotifyDesktopStatus,
+  SpotifyPlaylistDetail,
+  SpotifyPlaylistSummary,
+} from "../../src/types/desktop/music";
+import { BilibiliAudioClient } from "./bilibiliClient";
 import {
   collectAudioFilesFromPaths,
   extractLocalTrackRecord,
@@ -16,9 +28,12 @@ import {
   type NeteasePlaylistSummary,
   type NeteaseQrPollResult,
   type NeteaseQrStartResult,
+  type NeteaseRecommendResult,
   type NeteaseTrackSummary,
   type SyncedLyricLine,
 } from "./neteaseClient";
+import { SpotifyCatalogClient } from "./spotifyClient";
+import { SpotifyDesktopBridge } from "./spotifyDesktopBridge";
 
 export const STUDY_AUDIO_SCHEME = "study-audio";
 
@@ -54,7 +69,20 @@ export interface StudyMusicLibrarySnapshot {
   localTracks: PublicLocalAudioTrack[];
   neteaseAccount: NeteaseAccountProfile;
   pinnedNeteasePlaylists: NeteasePlaylistSummary[];
+  pinnedBilibiliPlaylists: BilibiliPlaylistSummary[];
+  pinnedSpotifyPlaylists: SpotifyPlaylistSummary[];
 }
+
+interface BiliStreamEntry {
+  bvid: string;
+  cid: number;
+  urls: string[];
+  mimeType: string;
+  expiresAt: number;
+}
+
+const BILI_STREAM_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 interface StoredNeteaseAuth {
   version: 1;
@@ -73,8 +101,14 @@ function writeJsonAtomic(filePath: string, payload: unknown): void {
 export class StudyMusicService {
   private readonly userDataDir: string;
   private readonly netease = new NeteaseMusicClient();
+  private readonly bilibili = new BilibiliAudioClient();
+  private readonly spotify = new SpotifyCatalogClient();
+  private readonly spotifyDesktop = new SpotifyDesktopBridge();
   private readonly localTracks = new Map<string, LocalAudioTrackRecord>();
+  private readonly biliStreams = new Map<string, BiliStreamEntry>();
   private pinnedNeteasePlaylists: NeteasePlaylistSummary[] = [];
+  private pinnedBilibiliPlaylists: BilibiliPlaylistSummary[] = [];
+  private pinnedSpotifyPlaylists: SpotifyPlaylistSummary[] = [];
   private neteaseCookie = "";
   private neteaseProfile: NeteaseAccountProfile = { loggedIn: false };
   private loaded = false;
@@ -92,8 +126,94 @@ export class StudyMusicService {
     return path.join(this.userDataDir, "music", "netease-playlists.json");
   }
 
+  private bilibiliPlaylistsPath(): string {
+    return path.join(this.userDataDir, "music", "bilibili-playlists.json");
+  }
+
+  private spotifyPlaylistsPath(): string {
+    return path.join(this.userDataDir, "music", "spotify-playlists.json");
+  }
+
   private neteaseAuthPath(): string {
     return path.join(this.userDataDir, "music", "netease-auth.json");
+  }
+
+  private async handleBiliStreamProxy(token: string, request: Request): Promise<Response> {
+    let entry = this.biliStreams.get(token);
+    if (!entry) {
+      return new Response("Stream Token Not Found", { status: 404 });
+    }
+
+    const fetchWithFallback = async (
+      urls: readonly string[],
+      bvid: string,
+      rangeHeader: string | null,
+    ): Promise<Response | null> => {
+      for (const upstreamUrl of urls) {
+        try {
+          const headers: Record<string, string> = {
+            "User-Agent": BILI_STREAM_UA,
+            Referer: `https://www.bilibili.com/video/${bvid}`,
+            Origin: "https://www.bilibili.com",
+          };
+          if (rangeHeader) {
+            headers.Range = rangeHeader;
+          }
+          const upstream = await fetch(upstreamUrl, {
+            method: request.method === "HEAD" ? "HEAD" : "GET",
+            headers,
+          });
+          if (upstream.status === 200 || upstream.status === 206) {
+            return upstream;
+          }
+        } catch {
+          // Try next backup CDN URL
+        }
+      }
+      return null;
+    };
+
+    const rangeHeader = request.headers.get("range");
+    let upstream: Response | null = null;
+    if (Date.now() < entry.expiresAt) {
+      upstream = await fetchWithFallback(entry.urls, entry.bvid, rangeHeader);
+    }
+
+    // Refresh expired / 403 Bilibili CDN URLs seamlessly once
+    if (!upstream) {
+      try {
+        const refreshed = await this.bilibili.getAudioStreamUrl(entry.bvid, entry.cid);
+        entry = {
+          bvid: refreshed.bvid,
+          cid: refreshed.cid,
+          urls: refreshed.urls,
+          mimeType: refreshed.mimeType,
+          expiresAt: Date.now() + 90 * 60 * 1000,
+        };
+        this.biliStreams.set(token, entry);
+        upstream = await fetchWithFallback(entry.urls, entry.bvid, rangeHeader);
+      } catch {
+        return new Response("Bilibili Stream Refresh Failed", { status: 502 });
+      }
+    }
+
+    if (!upstream) {
+      return new Response("Upstream Bilibili Audio Unavailable", { status: 502 });
+    }
+
+    const outHeaders = new Headers();
+    outHeaders.set("Content-Type", entry.mimeType || "audio/mp4");
+    outHeaders.set("Accept-Ranges", upstream.headers.get("accept-ranges") || "bytes");
+    outHeaders.set("Cache-Control", "no-store");
+    const contentLength = upstream.headers.get("content-length");
+    if (contentLength) outHeaders.set("Content-Length", contentLength);
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) outHeaders.set("Content-Range", contentRange);
+
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: outHeaders,
+    });
   }
 
   registerAudioProtocol(): void {
@@ -103,6 +223,10 @@ export class StudyMusicService {
     protocol.handle(STUDY_AUDIO_SCHEME, async (request) => {
       try {
         const parsed = new URL(request.url);
+        if (parsed.hostname === "bili-stream") {
+          const token = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+          return await this.handleBiliStreamProxy(token, request);
+        }
         if (parsed.hostname !== "track") {
           return new Response("Not Found", { status: 404 });
         }
@@ -182,6 +306,24 @@ export class StudyMusicService {
     }
 
     try {
+      const parsed = JSON.parse(fs.readFileSync(this.bilibiliPlaylistsPath(), "utf8")) as {
+        playlists?: BilibiliPlaylistSummary[];
+      };
+      this.pinnedBilibiliPlaylists = Array.isArray(parsed.playlists) ? parsed.playlists.slice(0, 24) : [];
+    } catch {
+      this.pinnedBilibiliPlaylists = [];
+    }
+
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.spotifyPlaylistsPath(), "utf8")) as {
+        playlists?: SpotifyPlaylistSummary[];
+      };
+      this.pinnedSpotifyPlaylists = Array.isArray(parsed.playlists) ? parsed.playlists.slice(0, 24) : [];
+    } catch {
+      this.pinnedSpotifyPlaylists = [];
+    }
+
+    try {
       const stored = JSON.parse(fs.readFileSync(this.neteaseAuthPath(), "utf8")) as StoredNeteaseAuth;
       if (stored && typeof stored.cookiePayload === "string" && stored.cookiePayload) {
         if (stored.encrypted && safeStorage.isEncryptionAvailable()) {
@@ -210,6 +352,20 @@ export class StudyMusicService {
     writeJsonAtomic(this.neteasePlaylistsPath(), {
       version: 1,
       playlists: this.pinnedNeteasePlaylists,
+    });
+  }
+
+  private savePinnedBilibiliPlaylists(): void {
+    writeJsonAtomic(this.bilibiliPlaylistsPath(), {
+      version: 1,
+      playlists: this.pinnedBilibiliPlaylists,
+    });
+  }
+
+  private savePinnedSpotifyPlaylists(): void {
+    writeJsonAtomic(this.spotifyPlaylistsPath(), {
+      version: 1,
+      playlists: this.pinnedSpotifyPlaylists,
     });
   }
 
@@ -258,6 +414,8 @@ export class StudyMusicService {
       localTracks: [...this.localTracks.values()].map((rec) => this.toPublicLocalTrack(rec)),
       neteaseAccount: this.neteaseProfile,
       pinnedNeteasePlaylists: [...this.pinnedNeteasePlaylists],
+      pinnedBilibiliPlaylists: [...this.pinnedBilibiliPlaylists],
+      pinnedSpotifyPlaylists: [...this.pinnedSpotifyPlaylists],
     };
   }
 
@@ -390,6 +548,11 @@ export class StudyMusicService {
     return [...this.pinnedNeteasePlaylists];
   }
 
+  async getNeteaseRecommendedSongs(): Promise<NeteaseRecommendResult> {
+    this.ensureLoaded();
+    return this.netease.getRecommendedSongs(this.neteaseCookie);
+  }
+
   async searchNeteaseSongs(query: string): Promise<NeteaseTrackSummary[]> {
     this.ensureLoaded();
     return this.netease.searchSongs(query, this.neteaseCookie);
@@ -403,5 +566,131 @@ export class StudyMusicService {
   async getNeteaseSongLyric(songId: number): Promise<{ lines: SyncedLyricLine[]; rawLrc: string }> {
     this.ensureLoaded();
     return this.netease.getSongLyric(songId, this.neteaseCookie);
+  }
+
+  // ---------- Bilibili Audio & Study Playlists ----------
+
+  async resolveBilibiliInput(
+    queryOrUrl: string,
+    options: { pin?: boolean } = {},
+  ): Promise<BilibiliPlaylistDetail> {
+    this.ensureLoaded();
+    const detail = await this.bilibili.resolveInput(queryOrUrl);
+    if (options.pin && detail.kind !== "search" && detail.tracks.length > 0) {
+      const summary: BilibiliPlaylistSummary = {
+        id: detail.id,
+        kind: detail.kind,
+        sourceRef: detail.sourceRef,
+        name: detail.name,
+        coverUrl: detail.coverUrl,
+        creatorName: detail.creatorName,
+        trackCount: detail.trackCount,
+      };
+      this.pinnedBilibiliPlaylists = [
+        summary,
+        ...this.pinnedBilibiliPlaylists.filter((p) => p.id !== detail.id),
+      ].slice(0, 24);
+      this.savePinnedBilibiliPlaylists();
+    }
+    return detail;
+  }
+
+  async searchBilibili(query: string): Promise<BilibiliTrackSummary[]> {
+    this.ensureLoaded();
+    return this.bilibili.searchVideos(query);
+  }
+
+  removePinnedBilibiliPlaylist(playlistId: string): BilibiliPlaylistSummary[] {
+    this.ensureLoaded();
+    this.pinnedBilibiliPlaylists = this.pinnedBilibiliPlaylists.filter((p) => p.id !== playlistId);
+    this.savePinnedBilibiliPlaylists();
+    return [...this.pinnedBilibiliPlaylists];
+  }
+
+  async getBilibiliAudioUrl(
+    bvid: string,
+    cid?: number,
+  ): Promise<{ url: string; cid: number; qualityId: number }> {
+    this.ensureLoaded();
+    const resolved = await this.bilibili.getAudioStreamUrl(bvid, cid);
+    const token = crypto.randomBytes(16).toString("hex");
+    if (this.biliStreams.size >= 64) {
+      const oldestKey = this.biliStreams.keys().next().value;
+      if (oldestKey) this.biliStreams.delete(oldestKey);
+    }
+    this.biliStreams.set(token, {
+      bvid: resolved.bvid,
+      cid: resolved.cid,
+      urls: resolved.urls,
+      mimeType: resolved.mimeType,
+      expiresAt: Date.now() + 90 * 60 * 1000,
+    });
+    return {
+      url: `${STUDY_AUDIO_SCHEME}://bili-stream/${token}`,
+      cid: resolved.cid,
+      qualityId: resolved.qualityId,
+    };
+  }
+
+  // ---------- Spotify Catalog & Native Desktop Bridge ----------
+
+  async getSpotifyPlaylistDetail(
+    idOrUrl: string,
+    options: { pin?: boolean } = {},
+  ): Promise<SpotifyPlaylistDetail> {
+    this.ensureLoaded();
+    const detail = await this.spotify.getEntityDetail(idOrUrl);
+    if (options.pin && detail.tracks.length > 0) {
+      const summary: SpotifyPlaylistSummary = {
+        id: detail.id,
+        kind: detail.kind,
+        spotifyId: detail.spotifyId,
+        spotifyUri: detail.spotifyUri,
+        webUrl: detail.webUrl,
+        name: detail.name,
+        coverUrl: detail.coverUrl,
+        creatorName: detail.creatorName,
+        trackCount: detail.trackCount,
+      };
+      this.pinnedSpotifyPlaylists = [
+        summary,
+        ...this.pinnedSpotifyPlaylists.filter((p) => p.id !== detail.id),
+      ].slice(0, 24);
+      this.savePinnedSpotifyPlaylists();
+    }
+    return detail;
+  }
+
+  removePinnedSpotifyPlaylist(playlistId: string): SpotifyPlaylistSummary[] {
+    this.ensureLoaded();
+    this.pinnedSpotifyPlaylists = this.pinnedSpotifyPlaylists.filter((p) => p.id !== playlistId);
+    this.savePinnedSpotifyPlaylists();
+    return [...this.pinnedSpotifyPlaylists];
+  }
+
+  async getSpotifyDesktopStatus(): Promise<SpotifyDesktopStatus> {
+    return this.spotifyDesktop.getStatus();
+  }
+
+  async getSpotifyDesktopState(): Promise<SpotifyDesktopPlaybackState> {
+    return this.spotifyDesktop.getPlaybackState();
+  }
+
+  async playSpotifyDesktopTrack(
+    trackUri: string,
+    contextUri?: string,
+  ): Promise<SpotifyDesktopPlaybackState> {
+    return this.spotifyDesktop.playTrack(trackUri, contextUri);
+  }
+
+  async controlSpotifyDesktop(
+    action: SpotifyDesktopControlAction,
+    value?: number,
+  ): Promise<SpotifyDesktopPlaybackState> {
+    return this.spotifyDesktop.control(action, value);
+  }
+
+  async openSpotifyExternal(uriOrUrl: string): Promise<{ opened: boolean }> {
+    return this.spotifyDesktop.openExternal(uriOrUrl);
   }
 }

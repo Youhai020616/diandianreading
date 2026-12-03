@@ -3,6 +3,7 @@ import React from "react";
 export type Win10IconId =
   | "this-pc"
   | "recycle-bin"
+  | "recycle-bin-full"
   | "browser"
   | "reader"
   | "library"
@@ -16,7 +17,9 @@ export type Win10IconId =
   | "minesweeper"
   | "paint"
   | "terminal"
-  | "settings";
+  | "settings"
+  | "arcade"
+  | "flash";
 
 interface Win10AppIconProps {
   id: Win10IconId;
@@ -49,10 +52,47 @@ export const Win10AppIcon: React.FC<Win10AppIconProps> = ({ id, size = 32 }) => 
     case "recycle-bin":
       return (
         <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-          <path d="M8 9h16l-1.5 18.5a2 2 0 01-2 1.8h-9a2 2 0 01-2-1.8L8 9z" fill="#cbd5e1" fillOpacity="0.28" stroke="#cbd5e1" strokeWidth="1.3" />
-          <path d="M6.5 8.5h19" stroke="#e2e8f0" strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M12.5 5.8h7l.8 2.7h-8.6l.8-2.7z" fill="#94a3b8" />
-          <path d="M12.2 13v11.5M16 13v11.5M19.8 13v11.5" stroke="#94a3b8" strokeWidth="1.3" strokeLinecap="round" />
+          <path
+            d="M7.5 9.2h17l-1.7 18.2a2 2 0 01-2 1.8h-9.6a2 2 0 01-2-1.8L7.5 9.2z"
+            fill="url(#win10-bin-glass)"
+            stroke="#cbd5e1"
+            strokeWidth="1.25"
+          />
+          <ellipse cx="16" cy="9.2" rx="8.6" ry="2.2" fill="#e2e8f0" fillOpacity="0.35" stroke="#e2e8f0" strokeWidth="1.2" />
+          <path d="M12.2 13.4l.6 12.2M16 13.4v12.2M19.8 13.4l-.6 12.2" stroke="#cbd5e1" strokeOpacity="0.72" strokeWidth="1.2" strokeLinecap="round" />
+          <defs>
+            <linearGradient id="win10-bin-glass" x1="8" y1="9" x2="24" y2="29" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#e2e8f0" stopOpacity="0.42" />
+              <stop offset="1" stopColor="#94a3b8" stopOpacity="0.22" />
+            </linearGradient>
+          </defs>
+        </svg>
+      );
+
+    case "recycle-bin-full":
+      return (
+        <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path
+            d="M10.5 9.5l3.2-4.2 4.6 1.8 2.8-2.4 2.3 4.8H10.5z"
+            fill="#f8fafc"
+            stroke="#cbd5e1"
+            strokeWidth="0.9"
+          />
+          <path
+            d="M7.5 9.2h17l-1.7 18.2a2 2 0 01-2 1.8h-9.6a2 2 0 01-2-1.8L7.5 9.2z"
+            fill="url(#win10-bin-full-glass)"
+            stroke="#e2e8f0"
+            strokeWidth="1.25"
+          />
+          <path d="M11 15.5l4-2.5 5 3-2.5 6.5-5.5-1.5-1-5.5z" fill="#fef08a" fillOpacity="0.72" />
+          <ellipse cx="16" cy="9.2" rx="8.6" ry="2.2" fill="#e2e8f0" fillOpacity="0.42" stroke="#e2e8f0" strokeWidth="1.2" />
+          <path d="M12.2 13.4l.6 12.2M16 13.4v12.2M19.8 13.4l-.6 12.2" stroke="#e2e8f0" strokeOpacity="0.78" strokeWidth="1.2" strokeLinecap="round" />
+          <defs>
+            <linearGradient id="win10-bin-full-glass" x1="8" y1="9" x2="24" y2="29" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#f1f5f9" stopOpacity="0.5" />
+              <stop offset="1" stopColor="#94a3b8" stopOpacity="0.28" />
+            </linearGradient>
+          </defs>
         </svg>
       );
 
@@ -232,6 +272,41 @@ export const Win10AppIcon: React.FC<Win10AppIconProps> = ({ id, size = 32 }) => 
           <circle cx="16" cy="16" r="4.4" fill="#0f172a" stroke="#bae6fd" strokeWidth="1.3" />
         </svg>
       );
+
+    case "arcade":
+      return (
+        <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="3" y="7" width="26" height="18" rx="6" fill="url(#win10-arcade-bg)" stroke="#c4b5fd" strokeWidth="1.2" />
+          <path d="M10.5 12.5v7M7 16h7" stroke="#ffffff" strokeWidth="2.1" strokeLinecap="round" />
+          <circle cx="20.5" cy="14" r="1.5" fill="#fde047" />
+          <circle cx="24" cy="16.5" r="1.5" fill="#f472b6" />
+          <circle cx="20.5" cy="18.8" r="1.5" fill="#38bdf8" />
+          <defs>
+            <linearGradient id="win10-arcade-bg" x1="3" y1="7" x2="29" y2="25" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#6366f1" />
+              <stop offset="1" stopColor="#ec4899" />
+            </linearGradient>
+          </defs>
+        </svg>
+      );
+
+    case "flash":
+      return (
+        <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="25" height="25" rx="5.5" fill="url(#win10-flash-bg)" stroke="#fca5a5" strokeWidth="1.15" />
+          <path
+            d="M11 23.2c3.2-.4 5.2-2.6 6.2-6h4.2v-3.1h-3.1c.6-1.9 1.8-3.1 3.9-3.3V7.6c-4 .3-6.6 2.9-7.8 7.5-.9 3.4-2 4.8-4.2 5v3.1h.8Z"
+            fill="#ffffff"
+          />
+          <defs>
+            <linearGradient id="win10-flash-bg" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#dc2626" />
+              <stop offset="0.55" stopColor="#b91c1c" />
+              <stop offset="1" stopColor="#7f1d1d" />
+            </linearGradient>
+          </defs>
+        </svg>
+      );
   }
 };
 
@@ -275,5 +350,93 @@ export const WinActionCenterGlyph: React.FC<{ size?: number }> = ({ size = 14 })
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
     <path d="M2.2 3h11.6v8.2H7.6L4.5 13.8v-2.6H2.2V3z" />
     <path d="M4.8 6h6.4M4.8 8.4h4.4" strokeLinecap="round" />
+  </svg>
+);
+
+export const WinTaskViewGlyph: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" aria-hidden="true">
+    <rect x="2.2" y="3.2" width="7.2" height="7.2" rx="0.7" />
+    <path d="M6.6 10.6v2.2h7.2V5.6h-2.2" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M1.2 13.2h3.4" strokeLinecap="round" />
+  </svg>
+);
+
+export const WinTrayChevronGlyph: React.FC<{ size?: number; open?: boolean }> = ({ size = 12, open = false }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 12 12"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.35"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 0.16s ease" }}
+    aria-hidden="true"
+  >
+    <path d="M2.6 7.5L6 4.1l3.4 3.4" />
+  </svg>
+);
+
+export const WinUserGlyph: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+    <circle cx="8" cy="5.4" r="2.7" />
+    <path d="M3 13.5c.8-2.6 2.8-3.8 5-3.8s4.2 1.2 5 3.8" strokeLinecap="round" />
+  </svg>
+);
+
+export const WinPowerGlyph: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true">
+    <path d="M8 2.2v5.2" />
+    <path d="M4.6 4.3a5 5 0 106.8 0" />
+  </svg>
+);
+
+export const WinLockGlyph: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3.2" y="7.2" width="9.6" height="6.6" rx="1" />
+    <path d="M5.4 7.2V5.3a2.6 2.6 0 015.2 0v1.9" />
+  </svg>
+);
+
+export const WinSettingsGlyph: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="8" cy="8" r="2.2" />
+    <path d="M8 2.1v1.4M8 12.5v1.4M2.1 8h1.4M12.5 8h1.4M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1" strokeLinecap="round" />
+  </svg>
+);
+
+export const WinMoonGlyph: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12.8 9.8A5.2 5.2 0 016.2 3.2a5.4 5.4 0 106.6 6.6z" />
+  </svg>
+);
+
+export const WinSunGlyph: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" aria-hidden="true">
+    <circle cx="8" cy="8" r="2.6" />
+    <path d="M8 2v1.3M8 12.7V14M2 8h1.3M12.7 8H14M3.8 3.8l.9.9M11.3 11.3l.9.9M12.2 3.8l-.9.9M4.7 11.3l-.9.9" />
+  </svg>
+);
+
+export const WinThemeGlyph: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+    <circle cx="8" cy="8" r="5.5" />
+    <path d="M8 2.5a5.5 5.5 0 010 11V2.5z" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const WinBookcaseGlyph: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2.6" y="2.4" width="10.8" height="11.2" rx="1" />
+    <path d="M2.6 8h10.8M6 2.4V8M9.8 8v5.6" />
+  </svg>
+);
+
+export const WinExitDesktopGlyph: React.FC<{ size?: number }> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M6.5 3H3.2a1 1 0 00-1 1v8a1 1 0 001 1h3.3" />
+    <path d="M10.2 5.2L13.5 8l-3.3 2.8" />
+    <path d="M6 8h7.2" />
   </svg>
 );

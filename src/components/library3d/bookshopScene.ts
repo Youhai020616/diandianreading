@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
   computeLibraryHallLayout,
+  normalizeBookTitleForMatch,
   SHELF_BAY_WIDTH,
   SHELF_TIERS_Y,
   type BookcaseBaySpec,
@@ -11,6 +12,21 @@ import {
   type PaintingFrameSpec,
 } from "./libraryBookModel";
 import { BookFoleyAudio } from "./bookFoleyAudio";
+import {
+  loadSavedStudyAvatarConfig,
+  type StudyAvatarConfig,
+  type StudyAvatarExpressionMood,
+} from "../desktop/studyAvatarModel";
+import {
+  buildLibraryNavGrid,
+  clampToNearestWalkablePoint,
+  isNearLibraryNorthDoor,
+  type LibraryNavGrid,
+} from "./libraryNavGrid";
+import {
+  LibraryAvatarController,
+  type LibraryAvatarScreenAnchor,
+} from "./libraryAvatarController";
 import {
   createBookBackCoverTexture,
   createBookshopWalnutTexture,
@@ -24,16 +40,32 @@ import {
   getBookBasePalette,
 } from "./bookshopTextures";
 
+export type BookshopCameraMode = "third_person" | "first_person";
+
 export interface BookshopHoverInfo {
   book: Library3DBook;
   x: number;
   y: number;
 }
 
+export interface BookshopHotspotHoverInfo {
+  kind: "northDoor" | "avatar";
+  label: string;
+  x: number;
+  y: number;
+}
+
 export interface BookshopLibraryCallbacks {
   onHoverBook?: (info: BookshopHoverInfo | null) => void;
+  onHoverHotspot?: (info: BookshopHotspotHoverInfo | null) => void;
   onHeldBookChange?: (book: Library3DBook | null) => void;
+  onAvatarReadingBookChange?: (book: Library3DBook | null) => void;
   onOpenBookRequest?: (book: Library3DBook) => void;
+  onCameraModeChange?: (mode: BookshopCameraMode) => void;
+  onAvatarClick?: () => void;
+  onAvatarScreenAnchor?: (anchor: LibraryAvatarScreenAnchor | null) => void;
+  onNearNorthDoorChange?: (near: boolean) => void;
+  onReturnToStudyRoom?: () => void;
 }
 
 interface BookMaterialBundle {
@@ -123,6 +155,8 @@ export class BookshopLibraryEngine {
 
   private isNight: boolean;
   private layout: LibraryHallLayout;
+  private navGrid: LibraryNavGrid;
+  private readonly avatarController: LibraryAvatarController;
 
   private readonly envRT: THREE.WebGLRenderTarget;
   private readonly roomGroup = new THREE.Group();
@@ -132,6 +166,20 @@ export class BookshopLibraryEngine {
   private readonly bookMaterialCache = new Map<string, BookMaterialBundle>();
   private readonly bookRuntimes = new Map<string, BookRuntime>();
   private readonly pickMeshes: THREE.Object3D[] = [];
+  private floorMesh: THREE.Mesh | null = null;
+  private northDoorMeshes: THREE.Object3D[] = [];
+  private northDoorOutline: THREE.LineSegments | null = null;
+
+  private cameraMode: BookshopCameraMode = "third_person";
+  private orbitYaw = DEFAULT_CAM_YAW;
+  private targetOrbitYaw = DEFAULT_CAM_YAW;
+  private orbitPitch = 0.19;
+  private targetOrbitPitch = 0.19;
+  private orbitDist = 3.08;
+  private targetOrbitDist = 3.08;
+  private hoveredHotspot: "northDoor" | "avatar" | null = null;
+  private nearNorthDoor = false;
+  private lastEmittedAvatarAnchor: LibraryAvatarScreenAnchor | null = null;
 
   private readonly unitBoxGeo: THREE.BoxGeometry;
   private readonly pageBlockMat: THREE.MeshStandardMaterial;
@@ -144,6 +192,9 @@ export class BookshopLibraryEngine {
 
   private readonly camPos = DEFAULT_CAM_POS.clone();
   private readonly targetCamPos = DEFAULT_CAM_POS.clone();
+  private readonly thirdPersonLookAt = new THREE.Vector3();
+  private readonly tmpCamDesiredPos = new THREE.Vector3();
+  private readonly tmpCamDesiredLook = new THREE.Vector3();
   private camYaw = DEFAULT_CAM_YAW;
   private targetCamYaw = DEFAULT_CAM_YAW;
   private camPitch = DEFAULT_CAM_PITCH;
@@ -151,6 +202,7 @@ export class BookshopLibraryEngine {
 
   private hoveredPlacementId: string | null = null;
   private heldPlacementId: string | null = null;
+  private avatarReadingPlacementId: string | null = null;
   private openingPlacementId: string | null = null;
   private openingElapsed = 0;
   private readonly openingDuration = 0.36;
@@ -201,6 +253,9 @@ export class BookshopLibraryEngine {
     this.isNight = initialNight;
     this.callbacks = callbacks;
     this.layout = computeLibraryHallLayout(initialBooks);
+    this.navGrid = buildLibraryNavGrid(this.layout);
+    const initialAvatarConfig = loadSavedStudyAvatarConfig();
+    this.cameraMode = initialAvatarConfig.presetId === "none" ? "first_person" : "third_person";
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(initialNight ? "#181513" : "#e8dfd0");
@@ -288,8 +343,21 @@ export class BookshopLibraryEngine {
     this.scene.add(this.booksGroup);
 
     this.rebuildRoomArchitecture();
+    this.avatarController = new LibraryAvatarController(
+      this.scene,
+      this.navGrid,
+      initialAvatarConfig,
+      initialNight,
+      (intensity) => {
+        if (!this.paused && !this.heldPlacementId && this.cameraMode === "third_person") {
+          this.foley.playFootstep(intensity);
+        }
+      },
+    );
+    this.avatarController.setHiddenForInspect(this.cameraMode === "first_person");
     this.rebuildBooks(initialBooks);
-    this.applyCameraImmediate();
+    this.syncCameraForModeImmediate();
+    this.callbacks.onCameraModeChange?.(this.cameraMode);
 
     this.bindEvents();
     this.syncSize();
@@ -352,7 +420,267 @@ export class BookshopLibraryEngine {
     this.bounceLight.color.set(night ? "#ffc47c" : "#fff4e2");
     this.bounceLight.intensity = night ? 0.58 : 0.42;
 
+    this.avatarController.setNightMode(night);
     this.rebuildRoomArchitecture();
+  }
+
+  public setAvatarConfig(config: StudyAvatarConfig): void {
+    this.avatarController.setConfig(config);
+    if (config.presetId === "none" && this.cameraMode === "third_person") {
+      this.setCameraMode("first_person");
+    } else {
+      this.avatarController.setHiddenForInspect(this.cameraMode === "first_person" || Boolean(this.heldPlacementId));
+    }
+  }
+
+  public setAvatarExpression(mood: StudyAvatarExpressionMood, durationSec = 4.5): void {
+    this.avatarController.setExpressionMood(mood, durationSec);
+  }
+
+  public stopAvatarWalk(): void {
+    this.avatarController.stopWalking();
+  }
+
+  public getCameraMode(): BookshopCameraMode {
+    return this.cameraMode;
+  }
+
+  public setCameraMode(mode: BookshopCameraMode): void {
+    const effectiveMode: BookshopCameraMode =
+      mode === "third_person" && !this.avatarController.isEnabled() ? "first_person" : mode;
+    if (this.cameraMode === effectiveMode) return;
+
+    if (effectiveMode === "first_person") {
+      const avPos = this.avatarController.getPosition(this.tmpVecA);
+      this.targetCamPos.set(avPos.x, EYE_HEIGHT, avPos.z);
+      this.clampCameraPosition(this.targetCamPos);
+      this.targetCamYaw = this.targetOrbitYaw;
+      this.targetCamPitch = THREE.MathUtils.clamp(-this.targetOrbitPitch * 0.45, -0.35, 0.25);
+      this.cameraMode = "first_person";
+      this.releaseAvatarReadingBook(true);
+      this.avatarController.stopReadingBook();
+      this.avatarController.setHiddenForInspect(true);
+    } else {
+      if (this.heldPlacementId) {
+        this.putBackBook(true);
+      }
+      // Place avatar neatly at current first-person walkable floor spot before pulling camera out
+      const clamped = clampToNearestWalkablePoint(this.navGrid, this.camPos.x, this.camPos.z);
+      this.avatarController.walkToPoint(clamped.x, clamped.z, false);
+      this.targetOrbitYaw = this.camYaw;
+      this.targetOrbitPitch = 0.19;
+      this.cameraMode = "third_person";
+      this.avatarController.setHiddenForInspect(false);
+    }
+    this.callbacks.onCameraModeChange?.(this.cameraMode);
+  }
+
+  public toggleCameraMode(): BookshopCameraMode {
+    const next: BookshopCameraMode = this.cameraMode === "third_person" ? "first_person" : "third_person";
+    this.setCameraMode(next);
+    return this.cameraMode;
+  }
+
+  private findBestRuntimeForBook(bookIdOrTitle: string): BookRuntime | null {
+    const normQuery = normalizeBookTitleForMatch(bookIdOrTitle);
+    let exactMatch: BookRuntime | null = null;
+    let titleMatch: BookRuntime | null = null;
+
+    for (const rt of this.bookRuntimes.values()) {
+      if (rt.book.id === bookIdOrTitle) {
+        if (
+          !exactMatch ||
+          (rt.placement.zone === "table" &&
+            exactMatch.placement.zone === "table" &&
+            rt.placement.tierIndex > exactMatch.placement.tierIndex)
+        ) {
+          exactMatch = rt;
+        }
+      } else if (normQuery && normalizeBookTitleForMatch(rt.book.title) === normQuery) {
+        if (!titleMatch) titleMatch = rt;
+      }
+    }
+    return exactMatch ?? titleMatch;
+  }
+
+  /**
+   * Guides the 3D companion along the walkable aisles straight to a specific book's shelf/table,
+   * pulses the target book with a warm highlight, and frames both the avatar and the shelf cleanly.
+   */
+  public guideAvatarToBook(
+    bookIdOrTitle: string,
+    options: { mood?: StudyAvatarExpressionMood; onArrived?: (book: Library3DBook) => void } = {},
+  ): Library3DBook | null {
+    const targetRt = this.findBestRuntimeForBook(bookIdOrTitle);
+    if (!targetRt) return null;
+
+    if (this.heldPlacementId) {
+      this.putBackBook(true);
+    }
+    this.releaseAvatarReadingBook(true);
+    targetRt.highlightPulse = 2.6;
+    if (options.mood) {
+      this.avatarController.setExpressionMood(options.mood, 5.5);
+    }
+
+    const { focusCameraPos, focusLookAt } = targetRt.placement;
+    if (!this.avatarController.isEnabled()) {
+      this.focusBookById(targetRt.book.id, false);
+      options.onArrived?.(targetRt.book);
+      return targetRt.book;
+    }
+
+    if (this.cameraMode !== "third_person") {
+      this.cameraMode = "third_person";
+      this.avatarController.setHiddenForInspect(false);
+      this.callbacks.onCameraModeChange?.("third_person");
+    }
+
+    const standPt = clampToNearestWalkablePoint(this.navGrid, focusCameraPos.x, focusCameraPos.z);
+    // Frame the companion from the wide-open aisle in a warm 3/4 portrait angle so both her smiling face
+    // AND the actual found book open in her hands are crystal clear (never her back turned to the user!).
+    const toBookDx = focusLookAt.x - standPt.x;
+    const toBookDz = focusLookAt.z - standPt.z;
+    const aisleYaw = Math.atan2(-toBookDx, -toBookDz);
+    this.targetOrbitYaw = aisleYaw + 0.24;
+    this.targetOrbitPitch = 0.14;
+    this.targetOrbitDist = 2.22;
+
+    this.avatarController.walkToReadBook(
+      standPt.x,
+      standPt.z,
+      focusLookAt.x,
+      focusLookAt.y,
+      focusLookAt.z,
+      () => {
+        this.claimAvatarReadingBook(targetRt.placementId);
+        this.avatarController.setExpressionMood(options.mood ?? "happy", 5.5);
+        options.onArrived?.(targetRt.book);
+      },
+      aisleYaw - 0.14,
+    );
+    return targetRt.book;
+  }
+
+  public getAvatarReadingBook(): Library3DBook | null {
+    if (!this.avatarReadingPlacementId) return null;
+    return this.bookRuntimes.get(this.avatarReadingPlacementId)?.book ?? null;
+  }
+
+  /**
+   * Hands the book currently held by the companion directly into the user's close-up 3D inspection view.
+   */
+  public takeAvatarReadingBook(): boolean {
+    const id = this.avatarReadingPlacementId;
+    if (!id || !this.bookRuntimes.has(id)) return false;
+    this.releaseAvatarReadingBook(true);
+    this.avatarController.stopReadingBook();
+    this.pickUpPlacement(id);
+    return true;
+  }
+
+  private syncAvatarReadingBookVisual(): void {
+    if (!this.avatarReadingPlacementId) return;
+    const rt = this.bookRuntimes.get(this.avatarReadingPlacementId);
+    if (!rt) return;
+    const mats = this.bookMaterialCache.get(rt.book.id);
+    if (!mats) return;
+    this.avatarController.setReadingBookVisual({
+      coverColor: `#${mats.boardEdgeMat.color.getHexString()}`,
+      frontMap: mats.frontMat.map,
+      backMap: mats.backMat.map,
+    });
+  }
+
+  private claimAvatarReadingBook(placementId: string): void {
+    if (this.disposed || this.heldPlacementId) return;
+    const rt = this.bookRuntimes.get(placementId);
+    if (!rt) return;
+    if (this.avatarReadingPlacementId && this.avatarReadingPlacementId !== placementId) {
+      this.releaseAvatarReadingBook(true);
+    }
+    this.avatarReadingPlacementId = placementId;
+    const isBuriedInStack =
+      rt.placement.zone === "table" && !this.topStackPlacementIds.has(placementId);
+    if (!isBuriedInStack) {
+      rt.root.visible = false;
+    }
+    if (this.hoveredPlacementId === placementId) {
+      this.hoveredPlacementId = null;
+      this.callbacks.onHoverBook?.(null);
+    }
+    this.syncAvatarReadingBookVisual();
+    this.foley.playBookPickup(false);
+    this.callbacks.onAvatarReadingBookChange?.(rt.book);
+  }
+
+  private releaseAvatarReadingBook(silent = false): void {
+    if (!this.avatarReadingPlacementId) return;
+    const rt = this.bookRuntimes.get(this.avatarReadingPlacementId);
+    if (rt && this.heldPlacementId !== this.avatarReadingPlacementId) {
+      rt.root.visible = true;
+    }
+    this.avatarReadingPlacementId = null;
+    this.callbacks.onAvatarReadingBookChange?.(null);
+    if (!silent) {
+      this.foley.playBookPickup(true);
+    }
+  }
+
+  /**
+   * Gently strolls the companion to browse a random displayed bookshelf when idle in autonomous mode,
+   * picks the book off the shelf into her hands, and reads it with real cover art & gentle page turns.
+   */
+  public strollAvatarToRandomShelf(): boolean {
+    if (
+      this.disposed ||
+      this.paused ||
+      this.heldPlacementId ||
+      this.cameraMode !== "third_person" ||
+      !this.avatarController.isEnabled()
+    ) {
+      return false;
+    }
+    const state = this.avatarController.getRuntimeState();
+    if (state.isWalking) return false;
+
+    const prevReadId = this.avatarReadingPlacementId;
+    const shelfCandidates: BookRuntime[] = [];
+    const fallbackCandidates: BookRuntime[] = [];
+    for (const rt of this.bookRuntimes.values()) {
+      if (rt.placementId === prevReadId) continue;
+      // Never pull a buried book out from the middle of a table stack
+      if (rt.placement.zone === "table" && !this.topStackPlacementIds.has(rt.placementId)) continue;
+      const { focusCameraPos } = rt.placement;
+      const dist = Math.hypot(focusCameraPos.x - state.x, focusCameraPos.z - state.z);
+      if (dist >= 1.8 && dist <= 9.5) {
+        if (rt.placement.zone === "shelf" || rt.placement.zone === "rack" || rt.placement.zone === "lectern") {
+          shelfCandidates.push(rt);
+        } else {
+          fallbackCandidates.push(rt);
+        }
+      }
+    }
+    const pool = shelfCandidates.length > 0 ? shelfCandidates : fallbackCandidates;
+    if (pool.length === 0) return false;
+
+    // Return the previous book to its shelf before walking to the next one
+    this.releaseAvatarReadingBook(true);
+    this.avatarController.stopReadingBook();
+
+    const pick = pool[Math.floor(Math.random() * pool.length)]!;
+    const { focusCameraPos, focusLookAt } = pick.placement;
+    const standPt = clampToNearestWalkablePoint(this.navGrid, focusCameraPos.x, focusCameraPos.z);
+    return this.avatarController.walkToReadBook(
+      standPt.x,
+      standPt.z,
+      focusLookAt.x,
+      focusLookAt.y,
+      focusLookAt.z,
+      () => {
+        this.claimAvatarReadingBook(pick.placementId);
+      },
+    );
   }
 
   public updateBooks(nextBooks: readonly Library3DBook[]): void {
@@ -383,22 +711,19 @@ export class BookshopLibraryEngine {
 
   public resetCamera(): void {
     this.putBackBook(true);
+    this.releaseAvatarReadingBook(true);
+    this.avatarController.stopReadingBook();
     this.targetCamPos.copy(DEFAULT_CAM_POS);
     this.targetCamYaw = DEFAULT_CAM_YAW;
     this.targetCamPitch = DEFAULT_CAM_PITCH;
+    this.targetOrbitYaw = DEFAULT_CAM_YAW;
+    this.targetOrbitPitch = 0.19;
+    this.targetOrbitDist = 3.08;
+    this.avatarController.resetToEntrance();
   }
 
   public focusBookById(bookId: string, pickUp = false): boolean {
-    // Pick the most prominent placement of this book (lectern / topmost table stack / eye-level shelf)
-    let targetRt: BookRuntime | null = null;
-    for (const rt of this.bookRuntimes.values()) {
-      if (rt.book.id !== bookId) continue;
-      if (!targetRt) {
-        targetRt = rt;
-      } else if (rt.placement.zone === "table" && targetRt.placement.zone === "table" && rt.placement.tierIndex > targetRt.placement.tierIndex) {
-        targetRt = rt;
-      }
-    }
+    const targetRt = this.findBestRuntimeForBook(bookId);
     if (!targetRt) return false;
     if (this.heldPlacementId && this.heldPlacementId !== targetRt.placementId) {
       this.putBackBook(true);
@@ -412,8 +737,12 @@ export class BookshopLibraryEngine {
     const horiz = Math.max(0.001, Math.hypot(dx, dz));
     this.targetCamYaw = Math.atan2(-dx, -dz);
     this.targetCamPitch = Math.max(-0.55, Math.min(0.4, Math.atan2(dy, horiz)));
-    targetRt.highlightPulse = 1.0;
-    if (pickUp) this.pickUpPlacement(targetRt.placementId);
+    targetRt.highlightPulse = 1.6;
+    if (pickUp) {
+      this.pickUpPlacement(targetRt.placementId);
+    } else if (this.cameraMode === "third_person") {
+      this.guideAvatarToBook(targetRt.book.id);
+    }
     return true;
   }
 
@@ -428,12 +757,19 @@ export class BookshopLibraryEngine {
   public pickUpPlacement(placementId: string): void {
     const rt = this.bookRuntimes.get(placementId);
     if (!rt || this.openingPlacementId) return;
+    this.releaseAvatarReadingBook(true);
+    this.avatarController.stopReadingBook();
     if (this.heldPlacementId && this.heldPlacementId !== placementId) {
       const prevRt = this.bookRuntimes.get(this.heldPlacementId);
       if (prevRt) this.setRuntimeCastShadow(prevRt, true);
     }
     this.heldPlacementId = placementId;
     this.setRuntimeCastShadow(rt, false);
+    this.avatarController.setHiddenForInspect(true);
+    // Freeze camera cleanly in place while inspecting the book up close in first-person
+    this.targetCamPos.copy(this.camera.position);
+    this.targetCamYaw = this.camYaw;
+    this.targetCamPitch = this.camPitch;
     this.inspectRotY = 0;
     this.inspectRotX = 0.03;
     this.inspectVelY = 0;
@@ -441,6 +777,7 @@ export class BookshopLibraryEngine {
     this.inspectDist = 0.54;
     this.targetInspectDist = 0.54;
     this.hoveredPlacementId = null;
+    this.setHoveredHotspot(null);
     this.foley.playBookPickup(false);
     this.callbacks.onHoverBook?.(null);
     this.callbacks.onHeldBookChange?.(rt.book);
@@ -462,6 +799,7 @@ export class BookshopLibraryEngine {
     this.openingPlacementId = null;
     this.openingCallback = null;
     this.openingElapsed = 0;
+    this.avatarController.setHiddenForInspect(this.cameraMode === "first_person");
     if (!silent) this.foley.playBookPickup(true);
     this.callbacks.onHeldBookChange?.(null);
   }
@@ -503,6 +841,9 @@ export class BookshopLibraryEngine {
    */
   private rebuildRoomArchitecture(): void {
     this.clearGroupDisposables(this.roomGroup, this.roomDisposables);
+    this.floorMesh = null;
+    this.northDoorMeshes = [];
+    this.northDoorOutline = null;
 
     const track = <T extends { dispose(): void }>(obj: T): T => {
       this.roomDisposables.push(obj);
@@ -588,6 +929,7 @@ export class BookshopLibraryEngine {
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.position.set(centerX, 0, centerZ);
     floorMesh.receiveShadow = true;
+    this.floorMesh = floorMesh;
     this.roomGroup.add(floorMesh);
 
     const ceilGeo = track(new THREE.PlaneGeometry(spanX, spanZ));
@@ -709,9 +1051,18 @@ export class BookshopLibraryEngine {
     addNorthWallBlock(3.8, 4.5, 1.10, 4.95);
     addNorthWallBlock(7.2, eastWallX, 1.10, 4.95);
 
-    // Dark Espresso-Walnut Shopfront Entrance Door (x: -6.2 .. -4.4, y: 0 .. 2.80) + Brass Lever Handle
+    // Dark Espresso-Walnut Shopfront Entrance Door (x: -6.2 .. -4.4, y: 0 .. 2.80) + Matching Study-Room Sign & Plaque
     const doorGroup = new THREE.Group();
     doorGroup.position.set(-5.3, 0, northWallZ - 0.04);
+
+    // Sculpted dark walnut casing framing the doorway
+    const jambLeft = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 2.84, 0.14)), darkWalnutMat);
+    jambLeft.position.set(-0.91, 1.42, 0.04);
+    const jambRight = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 2.84, 0.14)), darkWalnutMat);
+    jambRight.position.set(0.91, 1.42, 0.04);
+    const lintelTrim = new THREE.Mesh(track(new THREE.BoxGeometry(1.94, 0.1, 0.16)), darkWalnutMat);
+    lintelTrim.position.set(0, 2.84, 0.05);
+
     const doorSlab = new THREE.Mesh(track(new THREE.BoxGeometry(1.76, 2.78, 0.08)), darkWalnutMat);
     doorSlab.position.y = 1.39;
     doorSlab.castShadow = true;
@@ -724,7 +1075,148 @@ export class BookshopLibraryEngine {
     escutcheon.position.set(-0.68, 1.24, 0.05);
     const lever = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.026, 0.045)), brassMat);
     lever.position.set(-0.61, 1.24, 0.075);
-    doorGroup.add(doorSlab, panelUpper, panelLower, escutcheon, lever);
+
+    // 1) Brushed brass door plaque centered on the upper panel ("点点书房") matching the Study Room's "点点图书馆" door
+    const plaqueCanvas = document.createElement("canvas");
+    plaqueCanvas.width = 512;
+    plaqueCanvas.height = 160;
+    const pCtx = plaqueCanvas.getContext("2d")!;
+    const pGrad = pCtx.createLinearGradient(0, 0, 512, 160);
+    pGrad.addColorStop(0, "#d7b36b");
+    pGrad.addColorStop(0.5, "#f2d699");
+    pGrad.addColorStop(1, "#be9449");
+    pCtx.fillStyle = pGrad;
+    pCtx.fillRect(0, 0, 512, 160);
+    pCtx.strokeStyle = "rgba(62, 38, 16, 0.58)";
+    pCtx.lineWidth = 8;
+    pCtx.strokeRect(12, 12, 488, 136);
+    pCtx.fillStyle = "#29170b";
+    pCtx.font = '700 62px "Songti SC", "STSong", "PingFang SC", serif';
+    pCtx.textAlign = "center";
+    pCtx.textBaseline = "middle";
+    pCtx.fillText("点点书房", 256, 84);
+    const plaqueTex = track(new THREE.CanvasTexture(plaqueCanvas));
+    plaqueTex.colorSpace = THREE.SRGBColorSpace;
+    plaqueTex.anisotropy = 4;
+    const plaqueMat = track(
+      new THREE.MeshBasicMaterial({
+        map: plaqueTex,
+      }),
+    );
+    const doorPlaque = new THREE.Mesh(track(new THREE.BoxGeometry(0.68, 0.21, 0.018)), [
+      brassMat,
+      brassMat,
+      brassMat,
+      brassMat,
+      plaqueMat,
+      brassMat,
+    ]);
+    doorPlaque.position.set(0, 2.02, 0.06);
+
+    // 2) Architectural walnut & warm-gold lintel signboard mounted on the plaster band right above the door
+    const signCanvas = document.createElement("canvas");
+    signCanvas.width = 768;
+    signCanvas.height = 176;
+    const sCtx = signCanvas.getContext("2d")!;
+    const sGrad = sCtx.createLinearGradient(0, 0, 768, 176);
+    sGrad.addColorStop(0, "#2f1e14");
+    sGrad.addColorStop(0.5, "#3b2619");
+    sGrad.addColorStop(1, "#2a1a11");
+    sCtx.fillStyle = sGrad;
+    sCtx.fillRect(0, 0, 768, 176);
+    sCtx.strokeStyle = "rgba(232, 194, 120, 0.72)";
+    sCtx.lineWidth = 6;
+    sCtx.strokeRect(12, 12, 744, 152);
+    sCtx.fillStyle = "#faecc8";
+    sCtx.font = '700 54px "Songti SC", "STSong", "PingFang SC", serif';
+    sCtx.textAlign = "center";
+    sCtx.textBaseline = "middle";
+    sCtx.fillText("← 返回点点书房", 384, 70);
+    sCtx.fillStyle = "rgba(235, 200, 134, 0.85)";
+    sCtx.font = '600 24px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    sCtx.fillText("STUDY ROOM  ·  点击大门或按 E 返回", 384, 130);
+    const signTex = track(new THREE.CanvasTexture(signCanvas));
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    signTex.anisotropy = 4;
+    const signMat = track(
+      new THREE.MeshBasicMaterial({
+        map: signTex,
+      }),
+    );
+    const lintelSign = new THREE.Mesh(track(new THREE.BoxGeometry(1.66, 0.36, 0.045)), [
+      darkWalnutMat,
+      darkWalnutMat,
+      darkWalnutMat,
+      darkWalnutMat,
+      signMat,
+      darkWalnutMat,
+    ]);
+    lintelSign.position.set(0, 3.14, 0.07);
+
+    // 3) Woven coir welcome mat on the oak floor right in front of the return doorway
+    const matCanvas = document.createElement("canvas");
+    matCanvas.width = 256;
+    matCanvas.height = 144;
+    const mCtx = matCanvas.getContext("2d")!;
+    mCtx.fillStyle = "#c8a37c";
+    mCtx.fillRect(0, 0, 256, 144);
+    for (let y = 0; y < 144; y += 6) {
+      mCtx.fillStyle = y % 12 === 0 ? "rgba(110, 72, 38, 0.14)" : "rgba(255, 245, 228, 0.12)";
+      mCtx.fillRect(0, y, 256, 3);
+    }
+    mCtx.strokeStyle = "#7a3b2a";
+    mCtx.lineWidth = 8;
+    mCtx.strokeRect(14, 14, 228, 116);
+    mCtx.fillStyle = "#4d271b";
+    mCtx.font = '700 22px "Courier New", Georgia, serif';
+    mCtx.textAlign = "center";
+    mCtx.textBaseline = "middle";
+    mCtx.fillText("STUDY ROOM", 128, 74);
+    const matTex = track(new THREE.CanvasTexture(matCanvas));
+    matTex.colorSpace = THREE.SRGBColorSpace;
+    const matMesh = new THREE.Mesh(
+      track(new THREE.BoxGeometry(1.52, 0.018, 0.78)),
+      track(new THREE.MeshStandardMaterial({ map: matTex, roughness: 0.94, metalness: 0 })),
+    );
+    matMesh.position.set(0, 0.009, 0.56);
+    matMesh.receiveShadow = true;
+
+    const doorPickables: THREE.Object3D[] = [
+      doorSlab,
+      panelUpper,
+      panelLower,
+      doorPlaque,
+      lintelSign,
+      escutcheon,
+      lever,
+      matMesh,
+    ];
+    for (const obj of doorPickables) {
+      obj.userData.libraryHotspot = "northDoor";
+    }
+    const doorEdgesGeo = track(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.92, 2.86, 0.14)));
+    const doorOutlineMat = track(
+      new THREE.LineBasicMaterial({ color: "#f6c97a", transparent: true, opacity: 0.92 }),
+    );
+    const doorOutline = new THREE.LineSegments(doorEdgesGeo, doorOutlineMat);
+    doorOutline.position.set(0, 1.43, 0.05);
+    doorOutline.visible = false;
+    this.northDoorOutline = doorOutline;
+    this.northDoorMeshes = doorPickables;
+    doorGroup.add(
+      jambLeft,
+      jambRight,
+      lintelTrim,
+      doorSlab,
+      panelUpper,
+      panelLower,
+      doorPlaque,
+      lintelSign,
+      escutcheon,
+      lever,
+      matMesh,
+      doorOutline,
+    );
     this.roomGroup.add(doorGroup);
 
     // Crisp Dark Charcoal-Bronze Cross Mullions inside the 3 Giant Windows (casting real sunlight shadows!)
@@ -947,6 +1439,11 @@ export class BookshopLibraryEngine {
 
   private clearBooks(): void {
     this.coverLoadGen++;
+    if (this.avatarReadingPlacementId) {
+      this.avatarReadingPlacementId = null;
+      this.callbacks.onAvatarReadingBookChange?.(null);
+    }
+    this.avatarController.stopReadingBook();
     for (const bundle of this.bookMaterialCache.values()) {
       for (const d of bundle.disposables) {
         try {
@@ -1192,6 +1689,12 @@ export class BookshopLibraryEngine {
           bundle.boardEdgeMat.color.set(matchedPalette.spine);
 
           bundle.disposables.push(newFront, newSpine, newBack);
+          if (
+            this.avatarReadingPlacementId &&
+            this.bookRuntimes.get(this.avatarReadingPlacementId)?.book.id === bundle.book.id
+          ) {
+            this.syncAvatarReadingBookVisual();
+          }
           oldFront?.dispose();
           oldSpine?.dispose();
           oldBack?.dispose();
@@ -1239,14 +1742,100 @@ export class BookshopLibraryEngine {
     this.lastScreenPointer = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
   }
 
-  private pickPlacementId(): string | null {
-    if (this.pickMeshes.length === 0) return null;
+  private computeDesiredThirdPersonCamera(outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const avPos = this.avatarController.getPosition(this.tmpVecA);
+    outLook.set(avPos.x, 1.15, avPos.z);
+    const cosP = Math.cos(this.orbitPitch);
+    const sinP = Math.sin(this.orbitPitch);
+    const offsetX = Math.sin(this.orbitYaw) * cosP * this.orbitDist;
+    const offsetY = sinP * this.orbitDist;
+    const offsetZ = Math.cos(this.orbitYaw) * cosP * this.orbitDist;
+    outPos.set(outLook.x + offsetX, outLook.y + offsetY, outLook.z + offsetZ);
+    // Keep third-person orbit camera comfortably inside the 4 gallery walls and above the floorboards
+    outPos.x = Math.max(this.layout.westWallX + 0.36, Math.min(this.layout.eastWallX - 0.36, outPos.x));
+    outPos.z = Math.max(this.layout.northWallZ + 0.48, Math.min(this.layout.southWallZ - 0.36, outPos.z));
+    outPos.y = Math.max(0.45, Math.min(this.layout.ceilingHeight - 0.35, outPos.y));
+  }
+
+  private syncCameraForModeImmediate(): void {
+    if (this.cameraMode === "third_person") {
+      this.computeDesiredThirdPersonCamera(this.tmpCamDesiredPos, this.tmpCamDesiredLook);
+      this.camPos.copy(this.tmpCamDesiredPos);
+      this.thirdPersonLookAt.copy(this.tmpCamDesiredLook);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.thirdPersonLookAt);
+      this.camYaw = this.camera.rotation.y;
+      this.camPitch = this.camera.rotation.x;
+      this.camera.updateMatrixWorld();
+    } else {
+      this.applyCameraImmediate();
+    }
+  }
+
+  private setHoveredHotspot(kind: "northDoor" | "avatar" | null): void {
+    if (this.northDoorOutline) {
+      this.northDoorOutline.visible = kind === "northDoor";
+    }
+    if (kind === this.hoveredHotspot && !kind) return;
+    this.hoveredHotspot = kind;
+    if (!kind) {
+      this.callbacks.onHoverHotspot?.(null);
+      return;
+    }
+    this.callbacks.onHoverHotspot?.({
+      kind,
+      label: kind === "northDoor" ? "返回点点书房" : "点击打招呼",
+      x: this.lastScreenPointer.x,
+      y: this.lastScreenPointer.y,
+    });
+  }
+
+  private pickSceneHotspot(): "northDoor" | "avatar" | null {
+    const targets: THREE.Object3D[] = [...this.northDoorMeshes];
+    if (this.avatarController.isVisible()) {
+      targets.unshift(this.avatarController.getHitTarget());
+    }
+    if (targets.length === 0) return null;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.pickMeshes, false);
+    const hits = this.raycaster.intersectObjects(targets, false);
     for (const hit of hits) {
-      if (hit.distance > 9.0) continue;
+      if (hit.distance > 14.0) continue;
+      const tag = hit.object.userData.libraryHotspot as "northDoor" | "avatar" | undefined;
+      if (tag) return tag;
+    }
+    return null;
+  }
+
+  private pickFloorPoint(): THREE.Vector3 | null {
+    if (!this.floorMesh) return null;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObject(this.floorMesh, false);
+    const first = hits[0];
+    if (!first || first.distance > 22.0) return null;
+    return first.point;
+  }
+
+  private pickPlacementId(): string | null {
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    // Allow hovering or clicking directly on the open book held in the companion's hands!
+    if (
+      !this.heldPlacementId &&
+      this.avatarReadingPlacementId &&
+      this.avatarController.isHoldingBookVisible() &&
+      this.bookRuntimes.has(this.avatarReadingPlacementId)
+    ) {
+      const heldHits = this.raycaster.intersectObject(this.avatarController.getOpenBookHitTarget(), false);
+      if (heldHits.length > 0 && heldHits[0]!.distance <= 9.5) {
+        return this.avatarReadingPlacementId;
+      }
+    }
+    if (this.pickMeshes.length === 0) return null;
+    const hits = this.raycaster.intersectObjects(this.pickMeshes, false);
+    const maxDist = this.cameraMode === "third_person" ? 13.5 : 9.0;
+    for (const hit of hits) {
+      if (hit.distance > maxDist) continue;
       const id = hit.object.userData.placementId as string | undefined;
-      if (id && this.bookRuntimes.has(id)) return id;
+      if (id && id !== this.avatarReadingPlacementId && this.bookRuntimes.has(id)) return id;
     }
     return null;
   }
@@ -1287,6 +1876,9 @@ export class BookshopLibraryEngine {
         this.inspectVelY = THREE.MathUtils.lerp(this.inspectVelY, Math.max(-8, Math.min(8, deltaY * 32)), 0.45);
         this.inspectVelX = THREE.MathUtils.lerp(this.inspectVelX, Math.max(-6, Math.min(6, deltaX * 26)), 0.45);
         this.lastInspectMoveTime = performance.now();
+      } else if (this.cameraMode === "third_person") {
+        this.targetOrbitYaw -= dx * 0.0048;
+        this.targetOrbitPitch = Math.max(-0.16, Math.min(0.72, this.targetOrbitPitch + dy * 0.0036));
       } else if (this.dragMode === "pan") {
         const right = new THREE.Vector3(Math.cos(this.targetCamYaw), 0, -Math.sin(this.targetCamYaw));
         const forward = new THREE.Vector3(-Math.sin(this.targetCamYaw), 0, -Math.cos(this.targetCamYaw));
@@ -1298,9 +1890,14 @@ export class BookshopLibraryEngine {
         this.targetCamPitch = Math.max(-0.56, Math.min(0.48, this.targetCamPitch + dy * 0.0032));
       }
 
-      if (this.dragMoved > 6 && this.hoveredPlacementId) {
-        this.hoveredPlacementId = null;
-        this.callbacks.onHoverBook?.(null);
+      if (this.dragMoved > 6) {
+        if (this.hoveredPlacementId) {
+          this.hoveredPlacementId = null;
+          this.callbacks.onHoverBook?.(null);
+        }
+        if (this.hoveredHotspot) {
+          this.setHoveredHotspot(null);
+        }
       }
       return;
     }
@@ -1331,8 +1928,9 @@ export class BookshopLibraryEngine {
     } else if (hitId) {
       this.hoverLockPointer = { x: this.lastScreenPointer.x, y: this.lastScreenPointer.y };
     }
-    this.renderer.domElement.style.cursor = hitId ? "pointer" : "grab";
     if (hitId) {
+      this.setHoveredHotspot(null);
+      this.renderer.domElement.style.cursor = "pointer";
       const rt = this.bookRuntimes.get(hitId);
       if (rt) {
         this.callbacks.onHoverBook?.({
@@ -1343,6 +1941,9 @@ export class BookshopLibraryEngine {
       }
     } else {
       this.callbacks.onHoverBook?.(null);
+      const hotspot = this.pickSceneHotspot();
+      this.setHoveredHotspot(hotspot);
+      this.renderer.domElement.style.cursor = hotspot ? "pointer" : "grab";
     }
   };
 
@@ -1372,12 +1973,29 @@ export class BookshopLibraryEngine {
           this.putBackBook();
         }
       } else if (endedMode === "look" && hitId) {
-        this.pickUpPlacement(hitId);
+        if (hitId === this.avatarReadingPlacementId) {
+          this.takeAvatarReadingBook();
+        } else {
+          this.pickUpPlacement(hitId);
+        }
+      } else if (endedMode === "look") {
+        const hotspot = this.pickSceneHotspot();
+        if (hotspot === "avatar") {
+          this.avatarController.greet();
+          this.callbacks.onAvatarClick?.();
+        } else if (hotspot === "northDoor") {
+          this.callbacks.onReturnToStudyRoom?.();
+        } else if (this.cameraMode === "third_person") {
+          const floorPt = this.pickFloorPoint();
+          if (floorPt) {
+            this.avatarController.walkToPoint(floorPt.x, floorPt.z, true);
+          }
+        }
       }
     }
     this.renderer.domElement.style.cursor = this.heldPlacementId
       ? "grab"
-      : this.hoveredPlacementId
+      : this.hoveredPlacementId || this.hoveredHotspot
         ? "pointer"
         : "grab";
   };
@@ -1397,6 +2015,10 @@ export class BookshopLibraryEngine {
     ev.preventDefault();
     if (this.heldPlacementId) {
       this.targetInspectDist = Math.max(0.36, Math.min(0.82, this.targetInspectDist + ev.deltaY * 0.0005));
+      return;
+    }
+    if (this.cameraMode === "third_person") {
+      this.targetOrbitDist = Math.max(1.65, Math.min(4.6, this.targetOrbitDist + ev.deltaY * 0.0022));
       return;
     }
     const forward = new THREE.Vector3(-Math.sin(this.targetCamYaw), 0, -Math.cos(this.targetCamYaw));
@@ -1422,7 +2044,18 @@ export class BookshopLibraryEngine {
       this.putBackBook();
       return;
     }
-    this.keysDown.add(ev.key.toLowerCase());
+    const lower = ev.key.toLowerCase();
+    if (!ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      if (lower === "v" && !ev.repeat) {
+        this.toggleCameraMode();
+        return;
+      }
+      if (lower === "e" && !ev.repeat && !this.heldPlacementId && this.nearNorthDoor) {
+        this.callbacks.onReturnToStudyRoom?.();
+        return;
+      }
+    }
+    this.keysDown.add(lower);
   };
 
   private readonly onKeyUp = (ev: KeyboardEvent) => {
@@ -1478,17 +2111,26 @@ export class BookshopLibraryEngine {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameTime) / 1000));
     this.lastFrameTime = nowMs;
 
-    // 1. Effortless first-person WASD / Arrow strolling across the 16m loft floor
-    if (!this.heldPlacementId && this.keysDown.size > 0) {
+    // 1. WASD / Arrow locomotion (drives 3D VRM avatar in third-person, or free eye-height stroll in first-person)
+    if (!this.heldPlacementId) {
       const moveF =
         (this.keysDown.has("w") || this.keysDown.has("arrowup") ? 1 : 0) -
         (this.keysDown.has("s") || this.keysDown.has("arrowdown") ? 1 : 0);
       const moveR =
         (this.keysDown.has("d") || this.keysDown.has("arrowright") ? 1 : 0) -
         (this.keysDown.has("a") || this.keysDown.has("arrowleft") ? 1 : 0);
+      const sprint = this.keysDown.has("shift");
 
-      if (moveF !== 0 || moveR !== 0) {
-        const speed = 3.6 * dt;
+      if (this.cameraMode === "third_person") {
+        const forwardX = -Math.sin(this.targetOrbitYaw);
+        const forwardZ = -Math.cos(this.targetOrbitYaw);
+        const rightX = Math.cos(this.targetOrbitYaw);
+        const rightZ = -Math.sin(this.targetOrbitYaw);
+        const dirX = forwardX * moveF + rightX * moveR;
+        const dirZ = forwardZ * moveF + rightZ * moveR;
+        this.avatarController.applyKeyboardMove(dirX, dirZ, sprint, dt);
+      } else if (moveF !== 0 || moveR !== 0) {
+        const speed = (sprint ? 5.2 : 3.6) * dt;
         const forward = this.tmpVecA.set(-Math.sin(this.targetCamYaw), 0, -Math.cos(this.targetCamYaw));
         const right = this.tmpVecB.set(Math.cos(this.targetCamYaw), 0, -Math.sin(this.targetCamYaw));
         this.targetCamPos.addScaledVector(forward, moveF * speed);
@@ -1497,12 +2139,63 @@ export class BookshopLibraryEngine {
       }
     }
 
-    // 2. Smooth camera damping
+    // 1b. Update VRM companion animations & floor grounding, and keep shelf book sync rock-solid
+    this.avatarController.update(dt);
+    if (
+      this.avatarReadingPlacementId &&
+      this.avatarController.getRuntimeState().mode !== "reading_book"
+    ) {
+      this.releaseAvatarReadingBook();
+    }
+
+    // 2. Smooth camera damping (third-person follow with damped lookAt vs first-person / held book close-up)
     const camDamp = 1 - Math.exp(-8.5 * dt);
-    this.camPos.lerp(this.targetCamPos, camDamp);
-    this.camYaw = shortestAngleLerp(this.camYaw, this.targetCamYaw, camDamp);
-    this.camPitch = THREE.MathUtils.lerp(this.camPitch, this.targetCamPitch, camDamp);
-    this.applyCameraImmediate();
+    const lookDamp = 1 - Math.exp(-14 * dt);
+    if (this.cameraMode === "third_person" && !this.heldPlacementId) {
+      this.orbitYaw = shortestAngleLerp(this.orbitYaw, this.targetOrbitYaw, camDamp);
+      this.orbitPitch = THREE.MathUtils.lerp(this.orbitPitch, this.targetOrbitPitch, camDamp);
+      this.orbitDist = THREE.MathUtils.lerp(this.orbitDist, this.targetOrbitDist, camDamp);
+      this.computeDesiredThirdPersonCamera(this.tmpCamDesiredPos, this.tmpCamDesiredLook);
+      this.camPos.lerp(this.tmpCamDesiredPos, camDamp);
+      this.thirdPersonLookAt.lerp(this.tmpCamDesiredLook, lookDamp);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.thirdPersonLookAt);
+      this.camYaw = this.camera.rotation.y;
+      this.camPitch = this.camera.rotation.x;
+      this.camera.updateMatrixWorld();
+    } else {
+      this.camPos.lerp(this.targetCamPos, camDamp);
+      this.camYaw = shortestAngleLerp(this.camYaw, this.targetCamYaw, camDamp);
+      this.camPitch = THREE.MathUtils.lerp(this.camPitch, this.targetCamPitch, camDamp);
+      this.applyCameraImmediate();
+    }
+
+    // 2b. Check North Door proximity for `[E] 返回点点书房` prompt & emit avatar head screen anchor
+    const refPt =
+      this.cameraMode === "third_person"
+        ? this.avatarController.getPosition(this.tmpVecA)
+        : this.camPos;
+    const isNearDoor = !this.heldPlacementId && isNearLibraryNorthDoor(refPt.x, refPt.z, 3.2);
+    if (isNearDoor !== this.nearNorthDoor) {
+      this.nearNorthDoor = isNearDoor;
+      this.callbacks.onNearNorthDoorChange?.(isNearDoor);
+    }
+    if (this.callbacks.onAvatarScreenAnchor) {
+      const nextAnchor =
+        this.cameraMode === "third_person" && !this.heldPlacementId && this.avatarController.isVisible()
+          ? this.avatarController.getHeadScreenPosition(this.camera, this.lastWidth, this.lastHeight)
+          : null;
+      const prev = this.lastEmittedAvatarAnchor;
+      const changed =
+        Boolean(nextAnchor?.visible) !== Boolean(prev?.visible) ||
+        (nextAnchor?.visible &&
+          prev?.visible &&
+          (Math.abs(nextAnchor.x - prev.x) > 0.75 || Math.abs(nextAnchor.y - prev.y) > 0.75));
+      if (changed) {
+        this.lastEmittedAvatarAnchor = nextAnchor?.visible ? nextAnchor : null;
+        this.callbacks.onAvatarScreenAnchor(this.lastEmittedAvatarAnchor);
+      }
+    }
 
     // 3. Frame-rate independent inertial 360-deg inspection spin + soft studio front fill light
     if (this.heldPlacementId && !this.isDragging && !this.openingPlacementId) {
@@ -1620,6 +2313,7 @@ export class BookshopLibraryEngine {
     this.ro.disconnect();
     this.unbindEvents();
     this.foley.dispose();
+    this.avatarController.dispose();
     this.clearBooks();
     this.clearGroupDisposables(this.roomGroup, this.roomDisposables);
     this.envRT.dispose();

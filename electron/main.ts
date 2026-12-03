@@ -11,6 +11,7 @@ import { DEFAULT_READING_URL } from "./browser/startPage";
 import { CardBakerService, PRIVILEGED_CARD_SCHEMES } from "./cards/cardBaker";
 import { exportBookToObsidian, exportDraftToObsidian } from "./export/obsidianExporter";
 import { PRIVILEGED_STUDY_AUDIO_SCHEMES, StudyMusicService } from "./music/studyMusicService";
+import { PRIVILEGED_STUDY_FLASH_SCHEMES, StudyFlashService } from "./flash/studyFlashService";
 import { VinylWindowController } from "./music/vinylWindow";
 import { StudyTvService } from "./tv/studyTvService";
 import { PetWindowController, resolvePetPreloadPath } from "./pet/petWindow";
@@ -24,7 +25,14 @@ import { ReaderTranslationSettingsStore } from "./security/readerTranslationSett
 import { matchesTrustedAppUrl } from "./security/urlMatch";
 import { revealWhenActivated, shouldStartHidden, watchAgentSources } from "./devReload";
 import { BookCoverCache } from "./storage/bookCoverCache";
+import { BookGuideService } from "./library/bookGuideService";
+import { CompanionStore } from "./storage/companionStore";
 import { KnowledgeDatabase, type BookSource, type DraftKind } from "./storage/database";
+import { CompanionService } from "./companion/companionService";
+import {
+  PRIVILEGED_STUDY_ARCADE_SCHEMES,
+  registerStudyArcadeProtocol,
+} from "./companion/arcadeProtocol";
 import { TwinStore } from "./twin/twinStore";
 
 import { registerAppIpc } from "./ipc/appIpc";
@@ -40,7 +48,9 @@ import { registerObsidianIpc } from "./ipc/obsidianIpc";
 import { registerRouterIpc } from "./ipc/routerIpc";
 import { registerPetIpc } from "./ipc/petIpc";
 import { registerMusicIpc } from "./ipc/musicIpc";
+import { registerFlashIpc } from "./ipc/flashIpc";
 import { registerTvIpc } from "./ipc/tvIpc";
+import { registerCompanionIpc } from "./ipc/companionIpc";
 import {
   hooks,
   state,
@@ -60,6 +70,8 @@ import {
 protocol.registerSchemesAsPrivileged([
   ...PRIVILEGED_CARD_SCHEMES,
   ...PRIVILEGED_STUDY_AUDIO_SCHEMES,
+  ...PRIVILEGED_STUDY_ARCADE_SCHEMES,
+  ...PRIVILEGED_STUDY_FLASH_SCHEMES,
 ]);
 hooks.createMainWindow = createMainWindow;
 
@@ -77,7 +89,9 @@ function wireIpcHandlers(): void {
   registerRouterIpc();
   registerPetIpc();
   registerMusicIpc();
+  registerFlashIpc();
   registerTvIpc();
+  registerCompanionIpc();
 }
 
 
@@ -483,6 +497,66 @@ async function bootstrap(): Promise<void> {
   state.kindleStore = new KindleSettingsStore(userDataDir, safeStorage);
   state.safetyStore = new SafetyModeStore(userDataDir);
   state.knowledgeDb = new KnowledgeDatabase(path.join(userDataDir, "state", "diandian.sqlite3"));
+  state.companionStore = new CompanionStore(state.knowledgeDb.getRawDb());
+  registerStudyArcadeProtocol(state.companionStore);
+  state.companionService = new CompanionService(
+    state.companionStore,
+    () => state.settingsStore!.readRaw(),
+    (event) => sendToMain("companion:event", event),
+    {
+      read: () => {
+        const db = state.knowledgeDb;
+        const rawJson = db?.getSetting("companion.modelOverride");
+        let parsed: { enabled?: boolean; model?: string; baseUrl?: string } = {};
+        if (rawJson) {
+          try {
+            parsed = JSON.parse(rawJson) as { enabled?: boolean; model?: string; baseUrl?: string };
+          } catch {
+            parsed = {};
+          }
+        }
+        let apiKey = "";
+        const encKey = db?.getSetting("companion.modelOverrideKey");
+        if (encKey) {
+          try {
+            const buf = Buffer.from(encKey, "base64");
+            apiKey = safeStorage.isEncryptionAvailable()
+              ? safeStorage.decryptString(buf)
+              : buf.toString("utf8");
+          } catch {
+            apiKey = "";
+          }
+        }
+        return {
+          enabled: Boolean(parsed.enabled),
+          model: String(parsed.model ?? ""),
+          baseUrl: String(parsed.baseUrl ?? ""),
+          apiKey,
+        };
+      },
+      write: (input) => {
+        const db = state.knowledgeDb;
+        if (!db) return;
+        db.setSetting(
+          "companion.modelOverride",
+          JSON.stringify({
+            enabled: Boolean(input.enabled),
+            model: String(input.model ?? "").trim(),
+            baseUrl: String(input.baseUrl ?? "").trim(),
+          }),
+        );
+        if (input.clearCustomApiKey) {
+          db.deleteSetting("companion.modelOverrideKey");
+        } else if (typeof input.apiKey === "string" && input.apiKey.trim()) {
+          const clean = input.apiKey.trim();
+          const buf = safeStorage.isEncryptionAvailable()
+            ? safeStorage.encryptString(clean)
+            : Buffer.from(clean, "utf8");
+          db.setSetting("companion.modelOverrideKey", buf.toString("base64"));
+        }
+      },
+    },
+  );
   state.readerTranslationSettings = new ReaderTranslationSettingsStore(state.knowledgeDb, safeStorage);
   state.readerTranslations = new ReaderTranslationService(state.knowledgeDb, () => state.settingsStore!.readRaw(), fetch, () => state.readerTranslationSettings.readDeepLKey());
   state.bookCovers = new BookCoverCache(userDataDir);
@@ -491,6 +565,12 @@ async function bootstrap(): Promise<void> {
   state.cardBaker.installProtocol();
   // DIANDIAN_DOWNLOAD_DIR, like DIANDIAN_USER_DATA_DIR, lets tests and second instances keep their own books.
   state.zlibService = new ZlibCliService(process.env.DIANDIAN_DOWNLOAD_DIR || path.join(app.getPath("downloads"), "diandianreading"));
+  state.bookGuideService = new BookGuideService({
+    userDataDir,
+    getModelSettings: () => state.settingsStore?.readRaw() ?? null,
+    getDownloadDir: () => state.zlibService?.getDownloadDir() ?? null,
+    getDb: () => state.knowledgeDb,
+  });
   state.downloadedCovers = new DownloadedBookCovers(state.zlibService, state.bookCovers, state.knowledgeDb);
   const savedZlibDomain = state.knowledgeDb.getSetting("router.zlibDomain");
   if (savedZlibDomain) {
@@ -512,6 +592,11 @@ async function bootstrap(): Promise<void> {
 
   state.studyMusicService = new StudyMusicService(userDataDir);
   state.studyMusicService.registerAudioProtocol();
+
+  state.studyFlashService = new StudyFlashService(userDataDir, (progress) =>
+    sendToMain("flash:download-progress", progress),
+  );
+  state.studyFlashService.registerFlashProtocol();
 
   state.studyTvService = new StudyTvService(
     () => state.mainWindow,
@@ -591,7 +676,21 @@ async function bootstrap(): Promise<void> {
 
   wireIpcHandlers();
   const startHidden = shouldStartHidden();
-  await createMainWindow({ hidden: startHidden });
+  let activatedDuringBoot = false;
+  if (startHidden) {
+    revealWhenActivated(() => {
+      activatedDuringBoot = true;
+      if (state.mainWindow && !state.mainWindow.isDestroyed()) {
+        if (state.mainWindow.isMinimized()) state.mainWindow.restore();
+        state.mainWindow.show();
+        state.mainWindow.focus();
+      }
+      if (state.knowledgeDb?.getSetting("pet.enabled") !== "false") {
+        void state.petController?.show().then(() => syncPetMainContext());
+      }
+    });
+  }
+  await createMainWindow({ hidden: startHidden && !activatedDuringBoot });
   if (!app.isPackaged) {
     watchAgentSources(resolveProjectRoot(), () => {
       console.log("[dev] agent plugins changed; the agent engine reloads in place");
@@ -607,12 +706,10 @@ async function bootstrap(): Promise<void> {
   const showPet = () => {
     if (petEnabled !== "false") void state.petController?.show().then(() => syncPetMainContext());
   };
-  if (startHidden) {
-    revealWhenActivated(() => {
-      state.mainWindow?.show();
-      showPet();
-    });
-  } else {
+  if (!startHidden || activatedDuringBoot) {
+    if (state.mainWindow && !state.mainWindow.isDestroyed() && !state.mainWindow.isVisible()) {
+      state.mainWindow.show();
+    }
     showPet();
   }
 
@@ -638,6 +735,10 @@ app.whenReady().then(() => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       void createMainWindow();
+    } else if (state.mainWindow && !state.mainWindow.isDestroyed()) {
+      if (state.mainWindow.isMinimized()) state.mainWindow.restore();
+      state.mainWindow.show();
+      state.mainWindow.focus();
     }
   });
 });

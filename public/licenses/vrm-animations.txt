@@ -1,0 +1,18 @@
+3D VRM Humanoid Locomotion Animations (`public/animations/*.vrma`)
+===================================================================
+
+1. Optical Motion Capture Walk & Jog (`walk.vrma`, `jog.vrma`):
+   - The data used in this project was obtained from mocap.cs.cmu.edu
+     (CMU Graphics Lab Motion Capture Database — Trials `07_01` and `16_35`,
+     MotionBuilder-friendly BVH release by Bruce Hahne / cgspeed.com).
+   - The database was created with funding from NSF EIA-0196217.
+   - License: Free for use in research and commercial projects worldwide.
+
+2. Conversational Idle Upper-Body & Reference T-Pose (`idle_talking.vrma`):
+   - Quaternius — Universal Animation Library (Standard Free Edition, 2025-06-10)
+   - Original Author: Quaternius (https://quaternius.com)
+   - License: CC0 1.0 Universal (Public Domain Dedication)
+     https://creativecommons.org/publicdomain/zero/1.0/
+
+3. Runtime Plugin:
+   - `@pixiv/three-vrm-animation` (MIT License, Copyright pixiv Inc.)

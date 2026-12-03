@@ -268,66 +268,7 @@ export const WorkspaceDock: React.FC<WorkspaceDockProps> = ({
         onMouseLeave={onDockMouseLeave}
       >
         <nav className="macos-dock-tray" aria-label="窗口快捷栏">
-          <button
-            type="button"
-            className={`macos-dock-home-btn ${inStudyRoom ? "is-open" : ""}`}
-            onClick={onToggleStudyRoom}
-            onContextMenu={(e) => void handleHomeContextMenu(e)}
-            aria-label={inStudyRoom ? "返回上次工作区（⌘⇧H）" : "回到 3D 书房（⌘⇧H）"}
-            aria-pressed={inStudyRoom}
-          >
-            <span className="macos-dock-tooltip" role="tooltip">
-              {inStudyRoom ? "返回工作区" : "回到书房"} · ⌘⇧H
-            </span>
-            <span className="macos-dock-tile kind-home" aria-hidden="true">
-              <DockHomeGlyph />
-            </span>
-            <span className={`macos-dock-dot ${inStudyRoom ? "active" : ""}`} aria-hidden="true" />
-          </button>
-
-          {showDockVinyl && music && (
-            <button
-              type="button"
-              className={`macos-dock-vinyl-btn ${dockVinylLive ? "is-playing" : ""} ${dockVinylFloating ? "is-floating" : ""}`}
-              onClick={() => {
-                if (inStudyRoom) {
-                  music.openStudyTurntable();
-                } else {
-                  music.toggleFloatingVinyl();
-                }
-              }}
-              onDoubleClick={() => music.openStudyTurntable()}
-              onContextMenu={(e) => void handleVinylContextMenu(e)}
-              aria-label={
-                inStudyRoom
-                  ? `进入黑胶音乐台 · ${dockVinylTitle}`
-                  : dockVinylFloating
-                    ? `收起右下角悬浮黑胶盘 · ${dockVinylTitle}`
-                    : `弹出右下角悬浮黑胶盘 · ${dockVinylTitle}`
-              }
-              aria-pressed={inStudyRoom ? dockVinylLive : dockVinylFloating}
-            >
-              <span className="macos-dock-tooltip" role="tooltip">
-                {inStudyRoom
-                  ? `黑胶台 · ${dockVinylTitle}`
-                  : dockVinylFloating
-                    ? `收起悬浮黑胶 · ${dockVinylTitle}`
-                    : `弹出悬浮黑胶 · ${dockVinylTitle}`}
-              </span>
-              <span className="macos-dock-tile kind-vinyl" aria-hidden="true">
-                <span className={`dock-vinyl-disc ${dockVinylPlaying ? "is-spinning" : ""}`}>
-                  {music.currentTrack?.coverUrl ? (
-                    <img src={music.currentTrack.coverUrl} alt="" className="dock-vinyl-cover" draggable={false} />
-                  ) : (
-                    <span className="dock-vinyl-core" />
-                  )}
-                  <span className="dock-vinyl-spindle" />
-                </span>
-              </span>
-              <span className={`macos-dock-dot ${dockVinylLive ? "active is-vinyl" : ""}`} aria-hidden="true" />
-            </button>
-          )}
-
+          {/* Left fixed utility zone: strictly Sidebar Toggle (leftmost) + Home */}
           <button
             type="button"
             className={`macos-dock-rail-btn ${railOpen ? "is-open" : "is-minimized"}`}
@@ -345,8 +286,26 @@ export const WorkspaceDock: React.FC<WorkspaceDockProps> = ({
             <span className={`macos-dock-dot ${railOpen ? "active" : ""}`} aria-hidden="true" />
           </button>
 
+          <button
+            type="button"
+            className={`macos-dock-home-btn ${inStudyRoom ? "is-open" : ""}`}
+            onClick={onToggleStudyRoom}
+            onContextMenu={(e) => void handleHomeContextMenu(e)}
+            aria-label={inStudyRoom ? "返回上次工作区（⌘⇧H）" : "回到 3D 书房（⌘⇧H）"}
+            aria-pressed={inStudyRoom}
+          >
+            <span className="macos-dock-tooltip" role="tooltip">
+              {inStudyRoom ? "返回工作区" : "回到书房"} · ⌘⇧H
+            </span>
+            <span className="macos-dock-tile kind-home" aria-hidden="true">
+              <DockHomeGlyph />
+            </span>
+            <span className={`macos-dock-dot ${inStudyRoom ? "active" : ""}`} aria-hidden="true" />
+          </button>
+
           <span className="macos-dock-divider" aria-hidden="true" />
 
+          {/* Right zone: workspace module panes + any extra/dynamic feature buttons (e.g. Vinyl) */}
           {paneOrder.map((id) => {
             const isOpen = readingLocalBook ? (id === "ai" ? paneOpen.ai : id === "workspace") : paneOpen[id];
             const isDropBefore = dockHover?.id === id && dockHover.placement === "before" && dockDragId !== id;
@@ -430,6 +389,49 @@ export const WorkspaceDock: React.FC<WorkspaceDockProps> = ({
               </button>
             );
           })}
+
+          {showDockVinyl && music && (
+            <button
+              type="button"
+              className={`macos-dock-vinyl-btn ${dockVinylLive ? "is-playing" : ""} ${dockVinylFloating ? "is-floating" : ""}`}
+              onClick={() => {
+                if (inStudyRoom) {
+                  music.openStudyTurntable();
+                } else {
+                  music.toggleFloatingVinyl();
+                }
+              }}
+              onDoubleClick={() => music.openStudyTurntable()}
+              onContextMenu={(e) => void handleVinylContextMenu(e)}
+              aria-label={
+                inStudyRoom
+                  ? `进入黑胶音乐台 · ${dockVinylTitle}`
+                  : dockVinylFloating
+                    ? `收起右下角悬浮黑胶盘 · ${dockVinylTitle}`
+                    : `弹出右下角悬浮黑胶盘 · ${dockVinylTitle}`
+              }
+              aria-pressed={inStudyRoom ? dockVinylLive : dockVinylFloating}
+            >
+              <span className="macos-dock-tooltip" role="tooltip">
+                {inStudyRoom
+                  ? `黑胶台 · ${dockVinylTitle}`
+                  : dockVinylFloating
+                    ? `收起悬浮黑胶 · ${dockVinylTitle}`
+                    : `弹出悬浮黑胶 · ${dockVinylTitle}`}
+              </span>
+              <span className="macos-dock-tile kind-vinyl" aria-hidden="true">
+                <span className={`dock-vinyl-disc ${dockVinylPlaying ? "is-spinning" : ""}`}>
+                  {music.currentTrack?.coverUrl ? (
+                    <img src={music.currentTrack.coverUrl} alt="" className="dock-vinyl-cover" referrerPolicy="no-referrer" draggable={false} />
+                  ) : (
+                    <span className="dock-vinyl-core" />
+                  )}
+                  <span className="dock-vinyl-spindle" />
+                </span>
+              </span>
+              <span className={`macos-dock-dot ${dockVinylLive ? "active is-vinyl" : ""}`} aria-hidden="true" />
+            </button>
+          )}
         </nav>
       </div>
     </>

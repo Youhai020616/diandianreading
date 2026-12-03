@@ -2,10 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import win10HeroWallpaperUrl from "../../assets/study-room/win10-hero-wallpaper.webp";
 import type {
   BookRecord,
+  CompanionArcadeAppRecord,
+  CompanionBoardGameType,
   DownloadedBookFile,
   DraftRecord,
   NotebookRecord,
 } from "../../types/desktop";
+import { ArcadeCabinetView } from "./companion/ArcadeCabinetView";
+import type { ArcadeGameEventKind } from "./companion/arcadeSandboxProtocol";
+import { FlashPlayerApp } from "./FlashPlayerApp";
 import {
   WinAiApp,
   WinBrowserApp,
@@ -26,16 +31,49 @@ import {
 import {
   Win10AppIcon,
   WinActionCenterGlyph,
+  WinBookcaseGlyph,
+  WinExitDesktopGlyph,
+  WinLockGlyph,
+  WinMoonGlyph,
+  WinPowerGlyph,
   WinSearchGlyph,
+  WinSettingsGlyph,
   WinStartLogo,
+  WinSunGlyph,
+  WinTaskViewGlyph,
+  WinThemeGlyph,
+  WinTrayChevronGlyph,
+  WinUserGlyph,
   WinVolumeGlyph,
   WinWifiGlyph,
   type Win10IconId,
 } from "./Win10Icons";
+import {
+  autoArrangeIconPositions,
+  computeMaxGridCols,
+  computeMaxGridRows,
+  DEFAULT_PINNED_TASKBAR_IDS,
+  getDesktopGridMetrics,
+  gridCellToPixels,
+  ICON_POSITIONS_STORAGE_KEY,
+  loadRecycleBinNotes,
+  loadSavedIconPositions,
+  loadSavedPinnedTaskbarIds,
+  moveIconToGridCell,
+  PINNED_TASKBAR_STORAGE_KEY,
+  pixelsToGridCell,
+  reconcileIconPositions,
+  RECYCLE_BIN_STORAGE_KEY,
+  type DesktopIconPositionMap,
+  type DesktopSortMode,
+  type RecycledDesktopNote,
+  type Win10ToastNotification,
+} from "./win10DesktopState";
 import type { DioramaMusicTrackInfo } from "./neonDioramaScene";
 
 type WinAppId =
   | "explorer"
+  | "recycle-bin"
   | "browser"
   | "reader"
   | "notes"
@@ -48,7 +86,29 @@ type WinAppId =
   | "minesweeper"
   | "paint"
   | "terminal"
-  | "settings";
+  | "settings"
+  | "arcade"
+  | "flash";
+
+const VALID_WIN_APP_IDS = new Set<WinAppId>([
+  "explorer",
+  "recycle-bin",
+  "browser",
+  "reader",
+  "notes",
+  "drafts",
+  "ai",
+  "discover",
+  "pomodoro",
+  "sticky",
+  "calculator",
+  "minesweeper",
+  "paint",
+  "terminal",
+  "settings",
+  "arcade",
+  "flash",
+]);
 
 type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 type SnapZone = "top" | "left" | "right" | null;
@@ -94,6 +154,26 @@ export interface MonitorWinDesktopProps {
   onReadLocalBook(file: DownloadedBookFile): void;
   onOpenDiscover(): void;
   onOpenAi(): void;
+  arcadeApps?: CompanionArcadeAppRecord[];
+  activeArcadeAppId?: string | null;
+  arcadeLaunchSeq?: number;
+  companionAvatarName?: string;
+  onSelectArcadeApp?: (appId: string | null) => void;
+  onDeleteArcadeApp?: (appId: string) => void;
+  onToggleArcadePin?: (appId: string) => void;
+  onRequestNewArcadeGame?: (prompt: string) => void;
+  onIterateArcadeApp?: (app: CompanionArcadeAppRecord, instruction: string) => void;
+  onAutoRepairArcadeApp?: (
+    app: CompanionArcadeAppRecord,
+    errorMessage: string,
+  ) => Promise<CompanionArcadeAppRecord | null>;
+  onOpenBoardGameFromMonitor?: (game: CompanionBoardGameType) => void;
+  onArcadeGameEvent?: (event: {
+    app: CompanionArcadeAppRecord;
+    kind: ArcadeGameEventKind;
+    score?: number;
+    detail?: string;
+  }) => void;
 }
 
 const STICKY_STORAGE_KEY = "diandian.win10StickyNotes.v1";
@@ -199,20 +279,23 @@ const INITIAL_WINDOW_SPECS: Record<
   WinAppId,
   { icon: Win10IconId; title: string; width: number; height: number; minW?: number; minH?: number; defaultMaximized?: boolean }
 > = {
-  explorer: { icon: "library", title: "文件资源管理器", width: 660, height: 410, minW: 420, minH: 280 },
-  browser: { icon: "browser", title: "Microsoft Edge · 点点阅读", width: 760, height: 430, defaultMaximized: true },
-  reader: { icon: "reader", title: "点点精读器", width: 740, height: 430, defaultMaximized: true },
-  notes: { icon: "notes", title: "阅读笔记 · 藏书摘录", width: 660, height: 400, defaultMaximized: true },
-  drafts: { icon: "drafts", title: "记事本 · 创作草稿箱", width: 660, height: 400, defaultMaximized: true },
-  ai: { icon: "ai", title: "问点点 AI · 书房共读", width: 640, height: 420, minW: 380, minH: 300 },
-  discover: { icon: "discover", title: "Microsoft Store · 搜书发现", width: 650, height: 410, minW: 420, minH: 280 },
-  pomodoro: { icon: "pomodoro", title: "闹钟和时钟 · 番茄专注", width: 356, height: 320, minW: 300, minH: 260 },
-  sticky: { icon: "sticky", title: "便笺 · Sticky Notes", width: 430, height: 324, minW: 320, minH: 240 },
-  calculator: { icon: "calculator", title: "计算器", width: 300, height: 420, minW: 270, minH: 360 },
-  minesweeper: { icon: "minesweeper", title: "扫雷", width: 344, height: 408, minW: 310, minH: 360 },
-  paint: { icon: "paint", title: "画图", width: 680, height: 430, minW: 440, minH: 310 },
-  terminal: { icon: "terminal", title: "命令提示符", width: 610, height: 380, minW: 360, minH: 240 },
-  settings: { icon: "settings", title: "设置", width: 640, height: 410, minW: 440, minH: 300 },
+  explorer: { icon: "library", title: "文件资源管理器", width: 700, height: 440, minW: 420, minH: 280 },
+  "recycle-bin": { icon: "recycle-bin", title: "回收站", width: 520, height: 340, minW: 360, minH: 240 },
+  browser: { icon: "browser", title: "Microsoft Edge · 点点阅读", width: 880, height: 520, minW: 480, minH: 320 },
+  reader: { icon: "reader", title: "点点精读器", width: 840, height: 500, minW: 480, minH: 320 },
+  notes: { icon: "notes", title: "阅读笔记 · 藏书摘录", width: 760, height: 470, minW: 440, minH: 300 },
+  drafts: { icon: "drafts", title: "记事本 · 创作草稿箱", width: 740, height: 460, minW: 420, minH: 280 },
+  ai: { icon: "ai", title: "问点点 AI · 书房共读", width: 660, height: 450, minW: 380, minH: 300 },
+  discover: { icon: "discover", title: "Microsoft Store · 搜书发现", width: 720, height: 460, minW: 420, minH: 280 },
+  pomodoro: { icon: "pomodoro", title: "闹钟和时钟 · 番茄专注", width: 356, height: 324, minW: 300, minH: 260 },
+  sticky: { icon: "sticky", title: "便笺 · Sticky Notes", width: 440, height: 332, minW: 320, minH: 240 },
+  calculator: { icon: "calculator", title: "计算器", width: 304, height: 426, minW: 270, minH: 360 },
+  minesweeper: { icon: "minesweeper", title: "扫雷", width: 348, height: 412, minW: 310, minH: 360 },
+  paint: { icon: "paint", title: "画图", width: 720, height: 460, minW: 440, minH: 310 },
+  terminal: { icon: "terminal", title: "命令提示符", width: 640, height: 400, minW: 360, minH: 240 },
+  settings: { icon: "settings", title: "设置", width: 680, height: 440, minW: 440, minH: 300 },
+  arcade: { icon: "arcade", title: "书房游戏柜 · Generative Arcade", width: 860, height: 510, minW: 480, minH: 320 },
+  flash: { icon: "flash", title: "Flash 游戏机 · Ruffle", width: 880, height: 530, minW: 480, minH: 320 },
 };
 
 const STICKY_COLORS = ["#fef08a", "#bbf7d0", "#fbcfe8", "#bae6fd"] as const;
@@ -245,8 +328,21 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
   onReadLocalBook,
   onOpenDiscover,
   onOpenAi,
+  arcadeApps = [],
+  activeArcadeAppId = null,
+  arcadeLaunchSeq = 0,
+  companionAvatarName = "点点",
+  onSelectArcadeApp,
+  onDeleteArcadeApp,
+  onToggleArcadePin,
+  onRequestNewArcadeGame,
+  onIterateArcadeApp,
+  onAutoRepairArcadeApp,
+  onOpenBoardGameFromMonitor,
+  onArcadeGameEvent,
 }) => {
   const desktopRef = useRef<HTMLDivElement | null>(null);
+  const lastArcadeLaunchSeqRef = useRef(0);
   const iconButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const zCounterRef = useRef(20);
 
@@ -269,7 +365,50 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
   });
   const [actionCenterOpen, setActionCenterOpen] = useState(false);
   const [trayFlyout, setTrayFlyout] = useState<"wifi" | "volume" | null>(null);
+  const [trayOverflowOpen, setTrayOverflowOpen] = useState(false);
+  const [taskViewOpen, setTaskViewOpen] = useState(false);
+  const [systemVolume, setSystemVolume] = useState(78);
+  const [systemMuted, setSystemMuted] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [iconContextMenu, setIconContextMenu] = useState<{
+    iconId: string;
+    appId: WinAppId;
+    label: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [taskbarContextMenu, setTaskbarContextMenu] = useState<{
+    appId: WinAppId;
+    label: string;
+    x: number;
+  } | null>(null);
+  const [hoveredTaskPreview, setHoveredTaskPreview] = useState<{
+    appId: WinAppId;
+    anchorX: number;
+  } | null>(null);
+  const previewCloseTimerRef = useRef<number | null>(null);
+
+  // Desktop viewport size, draggable icon grid, taskbar pins, Recycle Bin, & Toasts
+  const [desktopSize, setDesktopSize] = useState({ w: 1024, h: 600 });
+  const [rawIconPositions, setRawIconPositions] = useState<DesktopIconPositionMap>(loadSavedIconPositions);
+  const [draggingIcon, setDraggingIcon] = useState<{
+    id: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    dx: number;
+    dy: number;
+    moved: boolean;
+  } | null>(null);
+  const iconDragMovedRef = useRef(false);
+  const [pinnedTaskbarIds, setPinnedTaskbarIds] = useState<WinAppId[]>(() =>
+    loadSavedPinnedTaskbarIds(VALID_WIN_APP_IDS, DEFAULT_PINNED_TASKBAR_IDS),
+  );
+  const [recycledNotes, setRecycledNotes] = useState<RecycledDesktopNote[]>(loadRecycleBinNotes);
+  const [toasts, setToasts] = useState<Win10ToastNotification[]>([]);
+  const [notificationHistory, setNotificationHistory] = useState<Win10ToastNotification[]>([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   // Desktop selection & marquee drag box
   const [selectedIcons, setSelectedIcons] = useState<string[]>([]);
@@ -340,6 +479,15 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
   }, [calendarOpen, locked]);
 
   useEffect(() => {
+    if (arcadeLaunchSeq > 0 && arcadeLaunchSeq !== lastArcadeLaunchSeqRef.current) {
+      lastArcadeLaunchSeqRef.current = arcadeLaunchSeq;
+      setLocked(false);
+      openWindow("arcade");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arcadeLaunchSeq]);
+
+  useEffect(() => {
     if (!pomoRunning) return;
     const id = window.setInterval(() => {
       setPomoRemaining((prev) => {
@@ -362,6 +510,69 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
     }
   }, [stickies]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ICON_POSITIONS_STORAGE_KEY, JSON.stringify(rawIconPositions));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [rawIconPositions]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PINNED_TASKBAR_STORAGE_KEY, JSON.stringify(pinnedTaskbarIds));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [pinnedTaskbarIds]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RECYCLE_BIN_STORAGE_KEY, JSON.stringify(recycledNotes));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [recycledNotes]);
+
+  useEffect(() => {
+    const host = desktopRef.current;
+    if (!host) return undefined;
+    const syncSize = () => {
+      if (host.clientWidth > 0 && host.clientHeight > 0) {
+        setDesktopSize({ w: host.clientWidth, h: host.clientHeight });
+      }
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (previewCloseTimerRef.current !== null) {
+        window.clearTimeout(previewCloseTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const pushToast = (app: string, title: string, body: string) => {
+    const item: Win10ToastNotification = {
+      id: `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      app,
+      title,
+      body,
+      createdAt: Date.now(),
+    };
+    setToasts((prev) => [item, ...prev].slice(0, 3));
+    setNotificationHistory((prev) => [item, ...prev].slice(0, 12));
+    setUnreadNotifications((n) => (actionCenterOpen ? 0 : Math.min(9, n + 1)));
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== item.id));
+    }, 3600);
+  };
+
   const closeAllFlyouts = () => {
     setStartOpen(false);
     setPowerMenuOpen(false);
@@ -369,11 +580,27 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
     setCalendarOpen(false);
     setActionCenterOpen(false);
     setTrayFlyout(null);
+    setTrayOverflowOpen(false);
+    setTaskViewOpen(false);
     setContextMenu(null);
+    setIconContextMenu(null);
+    setTaskbarContextMenu(null);
+    setHoveredTaskPreview(null);
   };
 
   const updatePersonalization = (patch: Partial<Win10Personalization>) => {
     setPersonalization((prev) => ({ ...prev, ...patch }));
+  };
+
+  const togglePinTaskbarApp = (appId: WinAppId, label: string) => {
+    setPinnedTaskbarIds((prev) => {
+      if (prev.includes(appId)) {
+        pushToast("任务栏", `已从任务栏取消固定「${label}」`, "可随时在桌面图标右键重新固定");
+        return prev.filter((id) => id !== appId);
+      }
+      pushToast("任务栏", `已将「${label}」固定到任务栏`, "现在可以从底部任务栏一键启动");
+      return [...prev, appId];
+    });
   };
 
   const triggerRefresh = () => {
@@ -400,13 +627,14 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
       }
       const spec = INITIAL_WINDOW_SPECS[id];
       const host = desktopRef.current;
-      const maxW = host ? Math.max(300, host.clientWidth - 20) : 720;
-      const maxH = host ? Math.max(240, host.clientHeight - 56) : 420;
+      const maxW = host ? Math.max(320, host.clientWidth - 44) : 820;
+      const maxH = host ? Math.max(260, host.clientHeight - 62) : 480;
       const w = Math.min(spec.width, maxW);
       const h = Math.min(spec.height, maxH);
-      const offset = (prev.length % 5) * 20;
-      const x = Math.max(12, Math.min(maxW - w + 8, Math.round((maxW - w) * 0.45) + offset));
-      const y = Math.max(12, Math.min(maxH - h + 8, Math.round((maxH - h) * 0.28) + offset));
+      const offset = (prev.length % 5) * 24;
+      const baseLeft = Math.max(96, Math.round((maxW - w) * 0.56));
+      const x = Math.max(14, Math.min(Math.max(14, (host ? host.clientWidth : 900) - w - 14), baseLeft + offset));
+      const y = Math.max(12, Math.min(Math.max(12, maxH - h + 8), Math.round((maxH - h) * 0.36) + offset));
       return [
         ...prev,
         {
@@ -714,7 +942,11 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
   };
 
   const handleDesktopContextMenu = (ev: React.MouseEvent<HTMLDivElement>) => {
-    if ((ev.target as HTMLElement).closest(".win10-window, .win10-taskbar, .win10-start-menu, .win10-flyout")) {
+    if (
+      (ev.target as HTMLElement).closest(
+        ".win10-window, .win10-taskbar, .win10-start-menu, .win10-flyout, .win10-desktop-icon, .win10-task-view",
+      )
+    ) {
       return;
     }
     ev.preventDefault();
@@ -723,8 +955,8 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
     const host = desktopRef.current;
     if (!host) return;
     const rect = host.getBoundingClientRect();
-    const menuW = 192;
-    const menuH = 266;
+    const menuW = 198;
+    const menuH = 316;
     const x = Math.max(6, Math.min(rect.width - menuW - 6, ev.clientX - rect.left));
     const y = Math.max(6, Math.min(rect.height - 40 - menuH - 6, ev.clientY - rect.top));
     setContextMenu({ x, y });
@@ -733,28 +965,112 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
   // App catalog for desktop, Start Menu, and Search
   const desktopIcons = useMemo(
     () => [
-      { id: "this-pc", icon: "this-pc" as Win10IconId, label: "此电脑", onLaunch: () => openExplorerAt("this-pc") },
-      { id: "library", icon: "library" as Win10IconId, label: "本地书库", onLaunch: () => openExplorerAt("library") },
-      { id: "browser", icon: "browser" as Win10IconId, label: "Microsoft Edge", onLaunch: () => openWindow("browser") },
-      { id: "ai", icon: "ai" as Win10IconId, label: "问点点 AI", onLaunch: () => openWindow("ai") },
-      { id: "notes", icon: "notes" as Win10IconId, label: "阅读笔记", onLaunch: () => openNotesInMonitor() },
-      { id: "drafts", icon: "drafts" as Win10IconId, label: "创作草稿", onLaunch: () => openWindow("drafts") },
-      { id: "discover", icon: "discover" as Win10IconId, label: "搜书发现", onLaunch: () => openWindow("discover") },
-      { id: "calculator", icon: "calculator" as Win10IconId, label: "计算器", onLaunch: () => openWindow("calculator") },
-      { id: "minesweeper", icon: "minesweeper" as Win10IconId, label: "扫雷", onLaunch: () => openWindow("minesweeper") },
-      { id: "paint", icon: "paint" as Win10IconId, label: "画图", onLaunch: () => openWindow("paint") },
-      { id: "terminal", icon: "terminal" as Win10IconId, label: "命令提示符", onLaunch: () => openWindow("terminal") },
-      { id: "settings", icon: "settings" as Win10IconId, label: "设置", onLaunch: () => openSettingsAt("personalize") },
+      { id: "this-pc", appId: "explorer" as WinAppId, icon: "this-pc" as Win10IconId, label: "此电脑", onLaunch: () => openExplorerAt("this-pc") },
+      {
+        id: "recycle-bin",
+        appId: "recycle-bin" as WinAppId,
+        icon: (recycledNotes.length > 0 ? "recycle-bin-full" : "recycle-bin") as Win10IconId,
+        label: "回收站",
+        onLaunch: () => openWindow("recycle-bin"),
+      },
+      { id: "library", appId: "explorer" as WinAppId, icon: "library" as Win10IconId, label: "本地书库", onLaunch: () => openExplorerAt("library") },
+      { id: "browser", appId: "browser" as WinAppId, icon: "browser" as Win10IconId, label: "Microsoft Edge", onLaunch: () => openWindow("browser") },
+      { id: "ai", appId: "ai" as WinAppId, icon: "ai" as Win10IconId, label: "问点点 AI", onLaunch: () => openWindow("ai") },
+      { id: "notes", appId: "notes" as WinAppId, icon: "notes" as Win10IconId, label: "阅读笔记", onLaunch: () => openNotesInMonitor() },
+      { id: "drafts", appId: "drafts" as WinAppId, icon: "drafts" as Win10IconId, label: "创作草稿", onLaunch: () => openWindow("drafts") },
+      { id: "discover", appId: "discover" as WinAppId, icon: "discover" as Win10IconId, label: "搜书发现", onLaunch: () => openWindow("discover") },
+      { id: "flash", appId: "flash" as WinAppId, icon: "flash" as Win10IconId, label: "Flash 游戏机", onLaunch: () => openWindow("flash") },
+      { id: "arcade", appId: "arcade" as WinAppId, icon: "arcade" as Win10IconId, label: "书房游戏柜", onLaunch: () => openWindow("arcade") },
+      { id: "calculator", appId: "calculator" as WinAppId, icon: "calculator" as Win10IconId, label: "计算器", onLaunch: () => openWindow("calculator") },
+      { id: "minesweeper", appId: "minesweeper" as WinAppId, icon: "minesweeper" as Win10IconId, label: "扫雷", onLaunch: () => openWindow("minesweeper") },
+      { id: "paint", appId: "paint" as WinAppId, icon: "paint" as Win10IconId, label: "画图", onLaunch: () => openWindow("paint") },
+      { id: "terminal", appId: "terminal" as WinAppId, icon: "terminal" as Win10IconId, label: "命令提示符", onLaunch: () => openWindow("terminal") },
+      { id: "settings", appId: "settings" as WinAppId, icon: "settings" as Win10IconId, label: "设置", onLaunch: () => openSettingsAt("personalize") },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [recycledNotes.length],
   );
+
+  const maxGridRows = useMemo(
+    () => computeMaxGridRows(desktopSize.h, personalization.iconSize),
+    [desktopSize.h, personalization.iconSize],
+  );
+  const maxGridCols = useMemo(
+    () => computeMaxGridCols(desktopSize.w, personalization.iconSize),
+    [desktopSize.w, personalization.iconSize],
+  );
+  const gridMetrics = useMemo(
+    () => getDesktopGridMetrics(personalization.iconSize),
+    [personalization.iconSize],
+  );
+  const iconPositions = useMemo(
+    () =>
+      reconcileIconPositions(
+        desktopIcons.map((ic) => ic.id),
+        rawIconPositions,
+        maxGridRows,
+        maxGridCols,
+      ),
+    [desktopIcons, maxGridCols, maxGridRows, rawIconPositions],
+  );
+
+  const sortDesktopIcons = (mode: DesktopSortMode) => {
+    const arranged = autoArrangeIconPositions(desktopIcons, mode, maxGridRows);
+    setRawIconPositions(arranged);
+    setContextMenu(null);
+    triggerRefresh();
+  };
+
+  const handleIconPointerDown = (iconId: string, ev: React.PointerEvent<HTMLButtonElement>) => {
+    if (ev.button !== 0) return;
+    ev.stopPropagation();
+    const cell = iconPositions[iconId] ?? { col: 0, row: 0 };
+    const origin = gridCellToPixels(cell, personalization.iconSize);
+    iconDragMovedRef.current = false;
+    setDraggingIcon({
+      id: iconId,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      origX: origin.x,
+      origY: origin.y,
+      dx: 0,
+      dy: 0,
+      moved: false,
+    });
+    ev.currentTarget.setPointerCapture(ev.pointerId);
+  };
+
+  const handleIconPointerMove = (ev: React.PointerEvent<HTMLButtonElement>) => {
+    if (!draggingIcon) return;
+    const dx = ev.clientX - draggingIcon.startX;
+    const dy = ev.clientY - draggingIcon.startY;
+    const moved = draggingIcon.moved || Math.hypot(dx, dy) > 6;
+    if (moved) {
+      iconDragMovedRef.current = true;
+    }
+    setDraggingIcon((prev) => (prev ? { ...prev, dx, dy, moved } : null));
+  };
+
+  const handleIconPointerUp = () => {
+    if (!draggingIcon) return;
+    if (draggingIcon.moved) {
+      const targetCell = pixelsToGridCell(
+        draggingIcon.origX + draggingIcon.dx,
+        draggingIcon.origY + draggingIcon.dy,
+        personalization.iconSize,
+        maxGridCols,
+        maxGridRows,
+      );
+      setRawIconPositions(moveIconToGridCell(iconPositions, draggingIcon.id, targetCell));
+    }
+    setDraggingIcon(null);
+  };
 
   const allAppsCatalog = useMemo(
     () => [
       ...desktopIcons,
-      { id: "pomodoro", icon: "pomodoro" as Win10IconId, label: "番茄专注钟", onLaunch: () => openWindow("pomodoro") },
-      { id: "sticky", icon: "sticky" as Win10IconId, label: "便笺", onLaunch: () => openWindow("sticky") },
+      { id: "pomodoro", appId: "pomodoro" as WinAppId, icon: "pomodoro" as Win10IconId, label: "番茄专注钟", onLaunch: () => openWindow("pomodoro") },
+      { id: "sticky", appId: "sticky" as WinAppId, icon: "sticky" as Win10IconId, label: "便笺", onLaunch: () => openWindow("sticky") },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [desktopIcons],
@@ -769,6 +1085,11 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
       calculator: () => openWindow("calculator"),
       mine: () => openWindow("minesweeper"),
       minesweeper: () => openWindow("minesweeper"),
+      arcade: () => openWindow("arcade"),
+      games: () => openWindow("arcade"),
+      flash: () => openWindow("flash"),
+      ruffle: () => openWindow("flash"),
+      swf: () => openWindow("flash"),
       paint: () => openWindow("paint"),
       notes: () => openNotesInMonitor(),
       drafts: () => openWindow("drafts"),
@@ -809,6 +1130,19 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
   };
 
   const deleteSticky = (id: string) => {
+    const victim = stickies.find((s) => s.id === id);
+    if (victim) {
+      setRecycledNotes((prev) => [
+        {
+          id: victim.id,
+          text: victim.text || "空白便签",
+          color: victim.color,
+          deletedAt: formatClockTime(new Date()),
+        },
+        ...prev,
+      ]);
+      pushToast("回收站", "便笺已移至回收站", "可在桌面「回收站」中随时还原");
+    }
     setStickies((prev) => {
       const next = prev.filter((s) => s.id !== id);
       if (activeStickyId === id) {
@@ -818,8 +1152,34 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
     });
   };
 
+  const restoreRecycledNote = (noteId: string) => {
+    const found = recycledNotes.find((n) => n.id === noteId);
+    if (!found) return;
+    setRecycledNotes((prev) => prev.filter((n) => n.id !== noteId));
+    setStickies((prev) => [{ id: found.id, color: found.color, text: found.text }, ...prev]);
+    setActiveStickyId(found.id);
+    pushToast("回收站", "已还原便笺", "已恢复到「便笺 · Sticky Notes」列表");
+  };
+
+  const emptyRecycleBin = () => {
+    if (recycledNotes.length === 0) return;
+    const count = recycledNotes.length;
+    setRecycledNotes([]);
+    pushToast("回收站", "已清空回收站", `共永久清理 ${count} 个项目`);
+  };
+
   const anyFlyoutOpen =
-    startOpen || searchOpen || calendarOpen || actionCenterOpen || trayFlyout !== null || contextMenu !== null || locked;
+    startOpen ||
+    searchOpen ||
+    calendarOpen ||
+    actionCenterOpen ||
+    trayFlyout !== null ||
+    trayOverflowOpen ||
+    taskViewOpen ||
+    contextMenu !== null ||
+    iconContextMenu !== null ||
+    taskbarContextMenu !== null ||
+    locked;
 
   const isNativeBrowserActive =
     osVisible && !anyFlyoutOpen && !isManipulatingWindow && topVisibleWindowId === "browser";
@@ -913,7 +1273,85 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
 
     if (id === "calculator") return <WinCalculatorApp />;
     if (id === "minesweeper") return <WinMinesweeperApp />;
+    if (id === "arcade") {
+      return (
+        <ArcadeCabinetView
+          compact
+          apps={arcadeApps}
+          activeAppId={activeArcadeAppId}
+          avatarName={companionAvatarName}
+          onSelectApp={(appId) => onSelectArcadeApp?.(appId)}
+          onDeleteApp={(appId) => onDeleteArcadeApp?.(appId)}
+          onTogglePin={(appId) => onToggleArcadePin?.(appId)}
+          onRequestNewGame={(prompt) => onRequestNewArcadeGame?.(prompt)}
+          onIterateApp={(app, instruction) => onIterateArcadeApp?.(app, instruction)}
+          onAutoRepair={onAutoRepairArcadeApp}
+          onOpenBoardGame={onOpenBoardGameFromMonitor}
+          onOpenFlashPlayer={() => openWindow("flash")}
+          onGameEvent={onArcadeGameEvent}
+        />
+      );
+    }
+    if (id === "flash") return <FlashPlayerApp />;
     if (id === "paint") return <WinPaintApp />;
+
+    if (id === "recycle-bin") {
+      return (
+        <div className="win10-app-pane win10-recycle-pane">
+          <div className="win10-app-toolbar">
+            <span>回收站 · 共 {recycledNotes.length} 个项目</span>
+            <div className="win10-app-toolbar-actions">
+              <button
+                type="button"
+                className="win10-mini-btn"
+                disabled={recycledNotes.length === 0}
+                onClick={() => {
+                  const snapshot = [...recycledNotes];
+                  setRecycledNotes([]);
+                  setStickies((prev) => [
+                    ...snapshot.map((n) => ({ id: n.id, color: n.color, text: n.text })),
+                    ...prev,
+                  ]);
+                  pushToast("回收站", "已还原全部项目", `恢复了 ${snapshot.length} 条便笺`);
+                }}
+              >
+                全部还原
+              </button>
+              <button
+                type="button"
+                className="win10-mini-btn primary"
+                disabled={recycledNotes.length === 0}
+                onClick={emptyRecycleBin}
+              >
+                清空回收站
+              </button>
+            </div>
+          </div>
+          <div className="win10-recycle-list">
+            {recycledNotes.length === 0 ? (
+              <div className="win10-empty">此文件夹为空。删除便笺后会暂存在这里。</div>
+            ) : (
+              recycledNotes.map((item) => (
+                <div key={item.id} className="win10-recycle-row">
+                  <span className="win10-recycle-swatch" style={{ background: item.color }} />
+                  <div className="win10-recycle-meta">
+                    <strong>{(item.text.split("\n")[0] || "空白便签").slice(0, 32)}</strong>
+                    <span>便笺文档 · 删除于 {item.deletedAt}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="win10-mini-btn"
+                    onClick={() => restoreRecycledNote(item.id)}
+                  >
+                    还原
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      );
+    }
 
     if (id === "terminal") {
       return (
@@ -1071,15 +1509,64 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
       : {}),
   };
 
-  const pinnedTaskbarApps: ReadonlyArray<{ id: WinAppId; icon: Win10IconId; title: string; onOpen(): void }> = [
-    { id: "explorer", icon: "library", title: "文件资源管理器", onOpen: () => openExplorerAt("library") },
-    { id: "browser", icon: "browser", title: "Microsoft Edge · 阅读浏览器", onOpen: () => openWindow("browser") },
-    { id: "ai", icon: "ai", title: "问点点 AI", onOpen: () => openWindow("ai") },
-    { id: "discover", icon: "discover", title: "搜书发现", onOpen: () => openWindow("discover") },
-    { id: "terminal", icon: "terminal", title: "命令提示符", onOpen: () => openWindow("terminal") },
-    { id: "calculator", icon: "calculator", title: "计算器", onOpen: () => openWindow("calculator") },
-  ];
+  const launchAppById = (appId: WinAppId) => {
+    if (appId === "explorer") openExplorerAt("library");
+    else if (appId === "notes") openNotesInMonitor();
+    else if (appId === "settings") openSettingsAt("personalize");
+    else openWindow(appId);
+  };
+
+  const pinnedTaskbarApps = useMemo(
+    () =>
+      pinnedTaskbarIds.map((id) => {
+        const spec = INITIAL_WINDOW_SPECS[id];
+        return {
+          id,
+          icon:
+            id === "recycle-bin" && recycledNotes.length > 0
+              ? ("recycle-bin-full" as Win10IconId)
+              : spec.icon,
+          title: spec.title,
+          onOpen: () => launchAppById(id),
+        };
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pinnedTaskbarIds, recycledNotes.length],
+  );
   const pinnedIdSet = new Set<WinAppId>(pinnedTaskbarApps.map((p) => p.id));
+
+  const scheduleHideTaskPreview = () => {
+    if (previewCloseTimerRef.current !== null) window.clearTimeout(previewCloseTimerRef.current);
+    previewCloseTimerRef.current = window.setTimeout(() => {
+      setHoveredTaskPreview(null);
+    }, 150);
+  };
+
+  const showTaskPreview = (appId: WinAppId, el: HTMLElement) => {
+    if (previewCloseTimerRef.current !== null) {
+      window.clearTimeout(previewCloseTimerRef.current);
+      previewCloseTimerRef.current = null;
+    }
+    const host = desktopRef.current;
+    if (!host) return;
+    const hostRect = host.getBoundingClientRect();
+    const btnRect = el.getBoundingClientRect();
+    const center = btnRect.left - hostRect.left + btnRect.width / 2;
+    const clamped = Math.max(106, Math.min(hostRect.width - 106, center));
+    setHoveredTaskPreview({ appId, anchorX: clamped });
+  };
+
+  const openTaskbarJumpMenu = (appId: WinAppId, label: string, ev: React.MouseEvent<HTMLButtonElement>) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const host = desktopRef.current;
+    if (!host) return;
+    const hostRect = host.getBoundingClientRect();
+    const btnRect = ev.currentTarget.getBoundingClientRect();
+    closeAllFlyouts();
+    const x = Math.max(8, Math.min(hostRect.width - 188, btnRect.left - hostRect.left));
+    setTaskbarContextMenu({ appId, label, x });
+  };
 
   return (
     <div
@@ -1097,6 +1584,17 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
           setLocked(false);
           return;
         }
+        if (e.altKey && e.key === "Tab") {
+          e.preventDefault();
+          setTaskViewOpen((v) => !v);
+          return;
+        }
+        if (e.key === "Escape" && (taskViewOpen || startOpen || searchOpen || actionCenterOpen || calendarOpen || trayFlyout || trayOverflowOpen || contextMenu || iconContextMenu || taskbarContextMenu)) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeAllFlyouts();
+          return;
+        }
         if (e.key === "Enter" && selectedIcons.length === 1 && !anyFlyoutOpen) {
           const match = desktopIcons.find((ic) => ic.id === selectedIcons[0]);
           if (match) match.onLaunch();
@@ -1104,15 +1602,41 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
       }}
       tabIndex={-1}
     >
-      {/* Authentic Windows 10 Desktop Icon Grid */}
+      {/* Authentic Windows 10 Free-Draggable Grid Desktop Icons */}
       {showDesktopIcons && (
         <div
           className={`win10-desktop-icons ${refreshBlink ? "is-refreshing" : ""}`}
           role="list"
           aria-label="Windows 10 桌面图标"
         >
+          {draggingIcon?.moved && (() => {
+            const snapCell = pixelsToGridCell(
+              draggingIcon.origX + draggingIcon.dx,
+              draggingIcon.origY + draggingIcon.dy,
+              personalization.iconSize,
+              maxGridCols,
+              maxGridRows,
+            );
+            const snapPx = gridCellToPixels(snapCell, personalization.iconSize);
+            return (
+              <div
+                className="win10-icon-drop-target"
+                style={{
+                  left: `${snapPx.x}px`,
+                  top: `${snapPx.y}px`,
+                  width: `${gridMetrics.cellW}px`,
+                  height: `${gridMetrics.cellH}px`,
+                }}
+                aria-hidden="true"
+              />
+            );
+          })()}
+
           {desktopIcons.map((item) => {
             const isSelected = selectedIcons.includes(item.id);
+            const cell = iconPositions[item.id] ?? { col: 0, row: 0 };
+            const pos = gridCellToPixels(cell, personalization.iconSize);
+            const isDragging = draggingIcon?.id === item.id && draggingIcon.moved;
             return (
               <button
                 key={item.id}
@@ -1120,9 +1644,24 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                   iconButtonRefs.current[item.id] = el;
                 }}
                 type="button"
-                className={`win10-desktop-icon ${isSelected ? "selected" : ""}`}
+                className={`win10-desktop-icon ${isSelected ? "selected" : ""} ${isDragging ? "is-dragging" : ""}`}
+                style={{
+                  left: `${pos.x}px`,
+                  top: `${pos.y}px`,
+                  width: `${gridMetrics.cellW}px`,
+                  height: `${gridMetrics.cellH}px`,
+                  transform: isDragging ? `translate3d(${draggingIcon.dx}px, ${draggingIcon.dy}px, 0)` : undefined,
+                }}
+                onPointerDown={(e) => handleIconPointerDown(item.id, e)}
+                onPointerMove={handleIconPointerMove}
+                onPointerUp={handleIconPointerUp}
+                onPointerCancel={handleIconPointerUp}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (iconDragMovedRef.current) {
+                    iconDragMovedRef.current = false;
+                    return;
+                  }
                   closeAllFlyouts();
                   setSelectedIcons([item.id]);
                 }}
@@ -1130,7 +1669,19 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                   e.stopPropagation();
                   item.onLaunch();
                 }}
-                title={`双击打开 ${item.label}`}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  closeAllFlyouts();
+                  setSelectedIcons([item.id]);
+                  const host = desktopRef.current;
+                  if (!host) return;
+                  const rect = host.getBoundingClientRect();
+                  const x = Math.max(6, Math.min(rect.width - 190, e.clientX - rect.left));
+                  const y = Math.max(6, Math.min(rect.height - 220, e.clientY - rect.top));
+                  setIconContextMenu({ iconId: item.id, appId: item.appId, label: item.label, x, y });
+                }}
+                title={`${item.label}（双击打开 · 拖动可调整位置）`}
               >
                 <span className="win10-icon-svg-wrap">
                   <Win10AppIcon id={item.icon} size={iconSizePx} />
@@ -1295,6 +1846,15 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
           >
             <span>{showDesktopIcons ? "✓ 显示桌面图标" : "   显示桌面图标"}</span>
           </button>
+          <div className="win10-ctx-group-label">排序方式</div>
+          <div className="win10-ctx-inline-row">
+            <button type="button" className="win10-ctx-pill" onClick={() => sortDesktopIcons("default")}>
+              默认排列
+            </button>
+            <button type="button" className="win10-ctx-pill" onClick={() => sortDesktopIcons("name")}>
+              按名称
+            </button>
+          </div>
           <button type="button" className="win10-ctx-item" onClick={triggerRefresh}>
             <span>刷新 (E)</span>
           </button>
@@ -1355,6 +1915,74 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
         </div>
       )}
 
+      {/* Desktop Icon Right-Click Context Menu */}
+      {iconContextMenu && (
+        <div
+          className="win10-context-menu"
+          style={{ left: `${iconContextMenu.x}px`, top: `${iconContextMenu.y}px` }}
+          role="menu"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="win10-ctx-item is-bold"
+            onClick={() => {
+              const target = desktopIcons.find((ic) => ic.id === iconContextMenu.iconId);
+              setIconContextMenu(null);
+              target?.onLaunch();
+            }}
+          >
+            <span>打开 (O)</span>
+          </button>
+          <button
+            type="button"
+            className="win10-ctx-item"
+            onClick={() => {
+              const { appId, label } = iconContextMenu;
+              setIconContextMenu(null);
+              togglePinTaskbarApp(appId, label);
+            }}
+          >
+            <span>
+              {pinnedIdSet.has(iconContextMenu.appId) ? "从任务栏取消固定" : "固定到任务栏"}
+            </span>
+          </button>
+          {iconContextMenu.iconId === "recycle-bin" && (
+            <>
+              <div className="win10-ctx-sep" />
+              <button
+                type="button"
+                className="win10-ctx-item"
+                disabled={recycledNotes.length === 0}
+                onClick={() => {
+                  setIconContextMenu(null);
+                  emptyRecycleBin();
+                }}
+              >
+                <span>清空回收站 ({recycledNotes.length})</span>
+              </button>
+            </>
+          )}
+          <div className="win10-ctx-sep" />
+          <button
+            type="button"
+            className="win10-ctx-item"
+            onClick={() => {
+              const { label, appId } = iconContextMenu;
+              setIconContextMenu(null);
+              const spec = INITIAL_WINDOW_SPECS[appId];
+              pushToast(
+                "属性",
+                label,
+                `Windows 10 书房应用 · 默认窗口 ${spec.width}×${spec.height}`,
+              );
+            }}
+          >
+            <span>属性 (R)</span>
+          </button>
+        </div>
+      )}
+
       {/* Classic Windows 10 Start Menu with Fluent Icons & Live Tiles */}
       {startOpen && (
         <div
@@ -1374,7 +2002,7 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                 }}
                 title="Reader · 锁定屏幕"
               >
-                👤
+                <WinUserGlyph size={15} />
               </button>
               <button
                 type="button"
@@ -1390,7 +2018,7 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                 onClick={() => openSettingsAt("personalize")}
                 title="设置"
               >
-                <Win10AppIcon id="settings" size={16} />
+                <WinSettingsGlyph size={15} />
               </button>
               <button
                 type="button"
@@ -1398,7 +2026,7 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                 onClick={() => setPowerMenuOpen((v) => !v)}
                 title="电源"
               >
-                ⏻
+                <WinPowerGlyph size={15} />
               </button>
             </div>
 
@@ -1496,10 +2124,10 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
               <button
                 type="button"
                 className="win10-tile is-slate"
-                onClick={() => openWindow("minesweeper")}
+                onClick={() => openWindow("flash")}
               >
-                <Win10AppIcon id="minesweeper" size={24} />
-                <span className="win10-tile-label">扫雷小憩</span>
+                <Win10AppIcon id="flash" size={24} />
+                <span className="win10-tile-label">Flash 游戏机</span>
               </button>
 
               <button
@@ -1656,6 +2284,271 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
         </div>
       )}
 
+      {/* Windows 10 Task View (Alt+Tab / Multi-Window Overview) */}
+      {taskViewOpen && (
+        <div
+          className="win10-task-view"
+          role="dialog"
+          aria-label="Windows 10 任务视图"
+          onClick={() => setTaskViewOpen(false)}
+        >
+          <div className="win10-tv-header" onClick={(e) => e.stopPropagation()}>
+            <span>桌面 1 · 已打开 {windows.length} 个窗口</span>
+            <button type="button" className="win10-mini-btn" onClick={() => setTaskViewOpen(false)}>
+              返回桌面 (Esc)
+            </button>
+          </div>
+          {windows.length === 0 ? (
+            <div className="win10-tv-empty" onClick={(e) => e.stopPropagation()}>
+              <strong>当前没有打开的窗口</strong>
+              <span>双击桌面图标，或直接点击下方快速打开常用应用</span>
+              <div className="win10-tv-quick-row">
+                {(["explorer", "browser", "flash", "ai"] as const).map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="win10-mini-btn"
+                    onClick={() => {
+                      setTaskViewOpen(false);
+                      launchAppById(id);
+                    }}
+                  >
+                    <Win10AppIcon id={INITIAL_WINDOW_SPECS[id].icon} size={14} />
+                    <span>{INITIAL_WINDOW_SPECS[id].title.split(" · ")[0]}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="win10-tv-grid" onClick={(e) => e.stopPropagation()}>
+              {windows.map((win) => (
+                <div
+                  key={win.id}
+                  className={`win10-tv-card ${topVisibleWindowId === win.id && !win.minimized ? "is-current" : ""}`}
+                  onClick={() => {
+                    setTaskViewOpen(false);
+                    focusWindow(win.id);
+                  }}
+                >
+                  <div className="win10-tv-card-head">
+                    <Win10AppIcon id={win.icon} size={15} />
+                    <span>{win.title}</span>
+                    <button
+                      type="button"
+                      className="win10-tv-close"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeWindow(win.id);
+                      }}
+                      aria-label={`关闭 ${win.title}`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div className="win10-tv-card-body">
+                    <Win10AppIcon id={win.icon} size={36} />
+                    <em>{win.minimized ? "已最小化 · 点击还原" : win.maximized ? "全屏窗口" : `${Math.round(win.width)}×${Math.round(win.height)}`}</em>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Taskbar Hover Aero Peek Window Preview Card */}
+      {hoveredTaskPreview && (() => {
+        const win = windows.find((w) => w.id === hoveredTaskPreview.appId);
+        if (!win) return null;
+        return (
+          <div
+            className="win10-task-preview win10-flyout"
+            style={{ left: `${hoveredTaskPreview.anchorX}px` }}
+            onMouseEnter={() => {
+              if (previewCloseTimerRef.current !== null) {
+                window.clearTimeout(previewCloseTimerRef.current);
+                previewCloseTimerRef.current = null;
+              }
+            }}
+            onMouseLeave={scheduleHideTaskPreview}
+            onClick={(e) => {
+              e.stopPropagation();
+              setHoveredTaskPreview(null);
+              focusWindow(win.id);
+            }}
+          >
+            <div className="win10-task-preview-head">
+              <Win10AppIcon id={win.icon} size={13} />
+              <span>{win.title}</span>
+              <button
+                type="button"
+                className="win10-task-preview-close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setHoveredTaskPreview(null);
+                  closeWindow(win.id);
+                }}
+                aria-label={`关闭 ${win.title}`}
+              >
+                ×
+              </button>
+            </div>
+            <div className="win10-task-preview-canvas">
+              <Win10AppIcon id={win.icon} size={30} />
+              <span>{win.minimized ? "已最小化 · 点击恢复窗口" : "运行中 · 点击切到最前"}</span>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Taskbar Icon Right-Click Jump List Menu */}
+      {taskbarContextMenu && (() => {
+        const win = windows.find((w) => w.id === taskbarContextMenu.appId);
+        const isPinned = pinnedIdSet.has(taskbarContextMenu.appId);
+        return (
+          <div
+            className="win10-context-menu win10-taskbar-jumplist"
+            style={{ left: `${taskbarContextMenu.x}px`, bottom: "44px" }}
+            role="menu"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="win10-ctx-item is-bold"
+              onClick={() => {
+                const { appId } = taskbarContextMenu;
+                setTaskbarContextMenu(null);
+                if (win) focusWindow(appId);
+                else launchAppById(appId);
+              }}
+            >
+              <span>{win ? "显示窗口" : `打开 ${taskbarContextMenu.label}`}</span>
+            </button>
+            <button
+              type="button"
+              className="win10-ctx-item"
+              onClick={() => {
+                const { appId, label } = taskbarContextMenu;
+                setTaskbarContextMenu(null);
+                togglePinTaskbarApp(appId, label);
+              }}
+            >
+              <span>{isPinned ? "从任务栏取消固定" : "固定到任务栏"}</span>
+            </button>
+            {win && (
+              <>
+                <div className="win10-ctx-sep" />
+                <button
+                  type="button"
+                  className="win10-ctx-item"
+                  onClick={() => {
+                    setTaskbarContextMenu(null);
+                    toggleMaximize(win.id);
+                  }}
+                >
+                  <span>{win.maximized ? "向下还原" : "最大化"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="win10-ctx-item"
+                  onClick={() => {
+                    setTaskbarContextMenu(null);
+                    toggleMinimize(win.id);
+                  }}
+                >
+                  <span>{win.minimized ? "还原窗口" : "最小化"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="win10-ctx-item"
+                  onClick={() => {
+                    setTaskbarContextMenu(null);
+                    closeWindow(win.id);
+                  }}
+                >
+                  <span>关闭窗口</span>
+                </button>
+              </>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Hidden System Tray Overflow Flyout (^) */}
+      {trayOverflowOpen && (
+        <div
+          className="win10-tray-overflow win10-flyout"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="win10-overflow-cell"
+            title="Flash 游戏机 · Ruffle WASM 就绪"
+            onClick={() => {
+              closeAllFlyouts();
+              openWindow("flash");
+            }}
+          >
+            <Win10AppIcon id="flash" size={18} />
+          </button>
+          <button
+            type="button"
+            className="win10-overflow-cell"
+            title="番茄专注钟"
+            onClick={() => {
+              closeAllFlyouts();
+              openWindow("pomodoro");
+            }}
+          >
+            <Win10AppIcon id="pomodoro" size={18} />
+          </button>
+          <button
+            type="button"
+            className="win10-overflow-cell"
+            title="便笺 · Sticky Notes"
+            onClick={() => {
+              closeAllFlyouts();
+              openWindow("sticky");
+            }}
+          >
+            <Win10AppIcon id="sticky" size={18} />
+          </button>
+          <button
+            type="button"
+            className="win10-overflow-cell"
+            title="离开电脑返回 3D 书房"
+            onClick={() => {
+              closeAllFlyouts();
+              onExitMonitor();
+            }}
+          >
+            <WinExitDesktopGlyph size={16} />
+          </button>
+        </div>
+      )}
+
+      {/* Windows 10 Bottom-Right Acrylic Toast Notification Stack */}
+      {toasts.length > 0 && !actionCenterOpen && (
+        <div className="win10-toast-stack" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className="win10-toast-card">
+              <div className="win10-toast-head">
+                <span>{t.app}</span>
+                <button
+                  type="button"
+                  onClick={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
+                  aria-label="关闭通知"
+                >
+                  ×
+                </button>
+              </div>
+              <strong>{t.title}</strong>
+              <p>{t.body}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Mini System Tray Flyout (Wi-Fi / Volume) */}
       {trayFlyout && (
         <div
@@ -1675,10 +2568,33 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
             </>
           ) : (
             <>
-              <div className="win10-tray-flyout-title">书房音频</div>
+              <div className="win10-tray-flyout-title">扬声器 (书房音频)</div>
+              <div className="win10-tray-slider-row">
+                <button
+                  type="button"
+                  className="win10-tray-mute-btn"
+                  onClick={() => setSystemMuted((m) => !m)}
+                  aria-label={systemMuted ? "取消静音" : "静音"}
+                >
+                  <WinVolumeGlyph size={16} muted={systemMuted || systemVolume === 0} />
+                </button>
+                <input
+                  type="range"
+                  className="win10-tray-vol-slider"
+                  min={0}
+                  max={100}
+                  value={systemMuted ? 0 : systemVolume}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setSystemVolume(v);
+                    if (v > 0 && systemMuted) setSystemMuted(false);
+                  }}
+                  aria-label="主音量"
+                />
+                <span className="win10-tray-vol-num">{systemMuted ? 0 : systemVolume}</span>
+              </div>
               <div className="win10-tray-vol-row">
-                <WinVolumeGlyph size={16} muted={!playingTrack} />
-                <span>{playingTrack ? `正在播放：${playingTrack.title}` : "笔记本音乐未播放"}</span>
+                <span>{playingTrack ? `♫ ${playingTrack.title}` : "笔记本黑胶音乐未播放"}</span>
               </div>
               <div className="win10-tray-vol-actions">
                 {playingTrack ? (
@@ -1712,9 +2628,19 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
         >
           <div className="win10-ac-header">
             <span>操作中心</span>
-            <button type="button" className="win10-ac-clear" onClick={() => setActionCenterOpen(false)}>
-              收起
-            </button>
+            {notificationHistory.length > 0 ? (
+              <button
+                type="button"
+                className="win10-ac-clear"
+                onClick={() => setNotificationHistory([])}
+              >
+                全部清除
+              </button>
+            ) : (
+              <button type="button" className="win10-ac-clear" onClick={() => setActionCenterOpen(false)}>
+                收起
+              </button>
+            )}
           </div>
 
           <div className="win10-ac-notifications">
@@ -1730,6 +2656,13 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                 <span>{playingTrack.artist} · 点击暂停</span>
               </div>
             )}
+            {notificationHistory.map((item) => (
+              <div key={item.id} className="win10-ac-card">
+                <div className="win10-ac-card-kicker">{item.app}</div>
+                <strong>{item.title}</strong>
+                <span>{item.body}</span>
+              </div>
+            ))}
           </div>
 
           <div className="win10-ac-quick-grid">
@@ -1738,7 +2671,7 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
               className={`win10-ac-tile ${isNight ? "is-active" : ""}`}
               onClick={onToggleTheme}
             >
-              <span>{isNight ? "☽" : "☀"}</span>
+              <span>{isNight ? <WinMoonGlyph size={15} /> : <WinSunGlyph size={15} />}</span>
               <em>{isNight ? "霓虹夜色" : "暖金落日"}</em>
             </button>
             <button
@@ -1750,7 +2683,7 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                 })
               }
             >
-              <span>◐</span>
+              <span><WinThemeGlyph size={15} /></span>
               <em>{personalization.taskbarTheme === "light" ? "浅色任务栏" : "深色任务栏"}</em>
             </button>
             <button
@@ -1761,7 +2694,7 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                 onOpenBookcase();
               }}
             >
-              <span>📚</span>
+              <span><WinBookcaseGlyph size={15} /></span>
               <em>3D 书柜</em>
             </button>
             <button
@@ -1769,7 +2702,7 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
               className="win10-ac-tile"
               onClick={() => openSettingsAt("personalize")}
             >
-              <span>⚙</span>
+              <span><WinSettingsGlyph size={15} /></span>
               <em>所有设置</em>
             </button>
             <button
@@ -1780,7 +2713,7 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                 setLocked(true);
               }}
             >
-              <span>🔒</span>
+              <span><WinLockGlyph size={15} /></span>
               <em>锁定屏幕</em>
             </button>
             <button
@@ -1791,8 +2724,8 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                 onExitMonitor();
               }}
             >
-              <span>⏻</span>
-              <em>返回书房</em>
+              <span><WinPowerGlyph size={15} /></span>
+              <em>离开电脑</em>
             </button>
           </div>
         </aside>
@@ -1867,10 +2800,36 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                 setSearchOpen(false);
               }
             }}
-            placeholder="在这里输入你要搜索的内容"
+            placeholder="搜索应用、文件或书籍…"
             className="win10-search-input"
           />
+          {searchQuery.length > 0 && (
+            <button
+              type="button"
+              className="win10-search-clear"
+              onClick={() => setSearchQuery("")}
+              aria-label="清空搜索"
+              title="清空搜索"
+            >
+              ×
+            </button>
+          )}
         </div>
+
+        {/* Task View Button (authentic Windows 10 multi-window overview) */}
+        <button
+          type="button"
+          className={`win10-taskview-btn ${taskViewOpen ? "active" : ""}`}
+          onClick={() => {
+            const next = !taskViewOpen;
+            closeAllFlyouts();
+            setTaskViewOpen(next);
+          }}
+          aria-label="任务视图"
+          title="任务视图 (Alt+Tab)"
+        >
+          <WinTaskViewGlyph size={15} />
+        </button>
 
         {/* Pinned & Open Window Icons */}
         <div className="win10-task-items">
@@ -1888,7 +2847,12 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                   else if (isActive) toggleMinimize(pin.id);
                   else focusWindow(pin.id);
                 }}
-                title={pin.title}
+                onMouseEnter={(e) => {
+                  if (win) showTaskPreview(pin.id, e.currentTarget);
+                }}
+                onMouseLeave={scheduleHideTaskPreview}
+                onContextMenu={(e) => openTaskbarJumpMenu(pin.id, pin.title.split(" · ")[0] || pin.title, e)}
+                title={win ? undefined : pin.title}
               >
                 <Win10AppIcon id={pin.icon} size={20} />
               </button>
@@ -1909,7 +2873,9 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
                     if (isActive) toggleMinimize(w.id);
                     else focusWindow(w.id);
                   }}
-                  title={w.title}
+                  onMouseEnter={(e) => showTaskPreview(w.id, e.currentTarget)}
+                  onMouseLeave={scheduleHideTaskPreview}
+                  onContextMenu={(e) => openTaskbarJumpMenu(w.id, w.title.split(" · ")[0] || w.title, e)}
                 >
                   <Win10AppIcon id={w.icon} size={20} />
                 </button>
@@ -1919,6 +2885,20 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
 
         {/* Authentic Windows 10 System Tray */}
         <div className="win10-tray">
+          <button
+            type="button"
+            className={`win10-tray-icon-btn is-chevron ${trayOverflowOpen ? "active" : ""}`}
+            onClick={() => {
+              const next = !trayOverflowOpen;
+              closeAllFlyouts();
+              setTrayOverflowOpen(next);
+            }}
+            aria-label="显示隐藏的图标"
+            title="显示隐藏的图标"
+          >
+            <WinTrayChevronGlyph size={11} open={trayOverflowOpen} />
+          </button>
+
           <button
             type="button"
             className={`win10-tray-icon-btn ${trayFlyout === "wifi" ? "active" : ""}`}
@@ -1940,16 +2920,16 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
               closeAllFlyouts();
               setTrayFlyout(next);
             }}
-            title={playingTrack ? `书房音乐：${playingTrack.title}` : "扬声器：书房音频"}
+            title={playingTrack ? `扬声器：${systemMuted ? "静音" : `${systemVolume}%`} · ${playingTrack.title}` : `扬声器：${systemMuted ? "静音" : `${systemVolume}%`}`}
           >
-            <WinVolumeGlyph size={14} muted={!playingTrack} />
+            <WinVolumeGlyph size={14} muted={systemMuted || systemVolume === 0} />
           </button>
 
           <button
             type="button"
             className="win10-tray-ime-btn"
             onClick={() => setImeMode((m) => (m === "中" ? "ENG" : "中"))}
-            title="切换输入法显示"
+            title="切换输入法模式"
           >
             {imeMode}
           </button>
@@ -1970,24 +2950,29 @@ export const MonitorWinDesktop: React.FC<MonitorWinDesktopProps> = ({
 
           <button
             type="button"
-            className={`win10-tray-icon-btn ${actionCenterOpen ? "active" : ""}`}
+            className={`win10-tray-icon-btn win10-ac-trigger ${actionCenterOpen ? "active" : ""}`}
             onClick={() => {
               const next = !actionCenterOpen;
               closeAllFlyouts();
               setActionCenterOpen(next);
+              if (next) setUnreadNotifications(0);
             }}
             title="操作中心"
           >
             <WinActionCenterGlyph size={14} />
+            {unreadNotifications > 0 && (
+              <span className="win10-ac-badge">{unreadNotifications}</span>
+            )}
           </button>
 
           <button
             type="button"
-            className="win10-tray-exit"
+            className="win10-tray-icon-btn win10-tray-leave"
             onClick={onExitMonitor}
-            title="离开电脑返回 3D 书房全景 (Esc)"
+            aria-label="离开电脑返回 3D 书房"
+            title="离开电脑返回 3D 书房 (Esc)"
           >
-            返回书房
+            <WinExitDesktopGlyph size={13} />
           </button>
 
           {/* Iconic 5px Windows 10 "Show Desktop" Sliver */}
