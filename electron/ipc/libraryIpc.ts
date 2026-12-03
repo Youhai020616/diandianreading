@@ -2,15 +2,24 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { dialog } from "electron";
+import { exportAllBooksToObsidian, getObsidianExportConfig } from "../export/obsidianExporter";
 import { importNotesIntoDatabase } from "../importers/notesImporter";
 import {
+  annotateWeReadNotebooksWithLocalState,
   listWeReadNotebooks,
   syncWeReadBooksIntoDatabase,
+  syncWeReadShelfIntoDatabase,
   type WeReadNotebookBook,
 } from "../importers/wereadSyncService";
+import {
+  buildWeReadBookReaderUrl,
+  buildWeReadChapterReaderUrl,
+  extractWeReadBookId,
+  resolveWeReadEncodedBookId,
+} from "../importers/wereadUrl";
 import { searchOnlineBookMetadata, type BookMetadataCandidate } from "../router/metadataService";
-import { type BookSource } from "../storage/database";
-import { state, ipc, metadataLookups, cleanPageBookTitle, requireDb } from "../appState";
+import { type BookSource, type HighlightSortOrder } from "../storage/database";
+import { state, ipc, metadataLookups, cleanPageBookTitle, getObsidianVault, requireDb } from "../appState";
 
 export function registerLibraryIpc(): void {
   // ---------- Local SQLite Library & Notes ----------
@@ -63,8 +72,10 @@ export function registerLibraryIpc(): void {
     return { deleted: true };
   });
 
-  ipc.handle("library:list-highlights", (_win, input: { bookId: string; query?: string }) =>
-    requireDb().listHighlights(input.bookId, input.query ?? ""),
+  ipc.handle(
+    "library:list-highlights",
+    (_win, input: { bookId: string; query?: string; sort?: HighlightSortOrder }) =>
+      requireDb().listHighlights(input.bookId, input.query ?? "", input.sort ?? "recent"),
   );
 
   ipc.handle("library:search-highlights", (_win, input: { query: string; limit?: number }) =>
@@ -219,19 +230,165 @@ export function registerLibraryIpc(): void {
     return state.bookCovers.get(coverUrl.trim());
   });
 
-  ipc.handle("library:weread-list-notebooks", async () => {
+  ipc.handle("library:weread-get-shelf", () => requireDb().getWeReadShelfSnapshot());
+
+  ipc.handle("library:weread-sync-shelf", async () => {
     if (!state.browserService) throw new Error("内置浏览器未就绪");
-    const cookies = await state.browserService.exportCookiesForOrigin("https://weread.qq.com");
-    return listWeReadNotebooks(cookies);
+    const browserService = state.browserService;
+    const cookies = await browserService.exportCookiesForOrigin("https://weread.qq.com");
+    return syncWeReadShelfIntoDatabase(requireDb(), cookies, {
+      onCookiesRefreshed: (updated) => browserService.persistRefreshedCookies(updated),
+    });
   });
 
-  ipc.handle("library:weread-sync-books", async (_win, books: WeReadNotebookBook[]) => {
+  ipc.handle("library:open-weread-book-in-browser", async (_win, wereadBookId: string) => {
     if (!state.browserService) throw new Error("内置浏览器未就绪");
-    if (!Array.isArray(books) || books.length === 0) {
-      throw new Error("请至少选择一本书进行同步");
+    const cleanId = String(wereadBookId ?? "").trim();
+    if (!cleanId) throw new Error("缺少微信读书书目 ID");
+    const url = buildWeReadBookReaderUrl(cleanId);
+    await state.browserService.openUrl(url, { newTab: false });
+    return { url };
+  });
+
+  ipc.handle("library:weread-list-notebooks", async () => {
+    if (!state.browserService) throw new Error("内置浏览器未就绪");
+    const browserService = state.browserService;
+    const cookies = await browserService.exportCookiesForOrigin("https://weread.qq.com");
+    const list = await listWeReadNotebooks(cookies, {
+      onCookiesRefreshed: (updated) => browserService.persistRefreshedCookies(updated),
+    });
+    return annotateWeReadNotebooksWithLocalState(requireDb(), list);
+  });
+
+  ipc.handle(
+    "library:weread-sync-books",
+    async (
+      win,
+      payload: WeReadNotebookBook[] | { books: WeReadNotebookBook[]; autoExportObsidian?: boolean },
+    ) => {
+      if (!state.browserService) throw new Error("内置浏览器未就绪");
+      const books = Array.isArray(payload) ? payload : payload?.books;
+      const autoExportOverride = Array.isArray(payload) ? undefined : payload?.autoExportObsidian;
+      if (!Array.isArray(books) || books.length === 0) {
+        throw new Error("请至少选择一本书进行同步");
+      }
+      const sendProgress = (progress: {
+        phase: "fetching" | "obsidian" | "done";
+        completed: number;
+        total: number;
+        currentTitle: string;
+      }) => {
+        if (!win.isDestroyed()) {
+          win.webContents.send("library:weread-sync-progress", progress);
+        }
+      };
+
+      const browserService = state.browserService;
+      const db = requireDb();
+      const cookies = await browserService.exportCookiesForOrigin("https://weread.qq.com");
+      const outcome = await syncWeReadBooksIntoDatabase(
+        db,
+        cookies,
+        books,
+        (url) => state.bookCovers.get(url),
+        {
+          onCookiesRefreshed: (updated) => browserService.persistRefreshedCookies(updated),
+          onProgress: sendProgress,
+        },
+      );
+
+      const vaultPath = getObsidianVault();
+      const obsConfig = getObsidianExportConfig(db);
+      const shouldExportObsidian =
+        Boolean(vaultPath) &&
+        outcome.details.length > 0 &&
+        (autoExportOverride !== undefined ? autoExportOverride : obsConfig.autoSyncAfterWeRead);
+
+      let obsidianSummary;
+      if (shouldExportObsidian) {
+        sendProgress({
+          phase: "obsidian",
+          completed: outcome.details.length,
+          total: outcome.details.length,
+          currentTitle: "正在同步到 Obsidian 笔记库…",
+        });
+        try {
+          obsidianSummary = exportAllBooksToObsidian(db, vaultPath, {
+            bookIds: outcome.details.map((d) => d.localBookId),
+            dailyNoteItems: outcome.newHighlights,
+          });
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : "Obsidian 同步失败";
+          outcome.warnings = [...(outcome.warnings ?? []), `Obsidian 自动同步失败：${reason}`];
+        }
+      }
+
+      sendProgress({
+        phase: "done",
+        completed: books.length,
+        total: books.length,
+        currentTitle: "",
+      });
+
+      const { newHighlights: _ignored, ...publicOutcome } = outcome;
+      return {
+        ...publicOutcome,
+        ...(obsidianSummary ? { obsidianSummary } : {}),
+      };
+    },
+  );
+
+  ipc.handle("library:open-highlight-in-browser", async (_win, highlightId: string) => {
+    if (!state.browserService) throw new Error("内置浏览器未就绪");
+    const found = requireDb().getHighlightWithBook(highlightId);
+    if (!found) throw new Error("找不到这条划线记录");
+    const { highlight, book } = found;
+    const wereadBookId = extractWeReadBookId(book.sourceLocator);
+    if (wereadBookId) {
+      const encodedBookId = resolveWeReadEncodedBookId(wereadBookId);
+      const targetUrl =
+        highlight.wereadChapterUid !== undefined
+          ? buildWeReadChapterReaderUrl(wereadBookId, highlight.wereadChapterUid)
+          : buildWeReadBookReaderUrl(wereadBookId);
+      const located = await state.browserService.locateWeReadHighlight({
+        encodedBookId,
+        targetUrl,
+        quote: highlight.quote,
+        note: highlight.note,
+        chapter: highlight.chapter,
+      });
+      return {
+        bookTitle: book.title,
+        ...located,
+      };
     }
-    const cookies = await state.browserService.exportCookiesForOrigin("https://weread.qq.com");
-    return syncWeReadBooksIntoDatabase(requireDb(), cookies, books, (url) => state.bookCovers.get(url));
+    if (/^https?:\/\//i.test(book.sourceLocator)) {
+      await state.browserService.openUrl(book.sourceLocator, { newTab: false });
+      return {
+        bookTitle: book.title,
+        mode: "book-only" as const,
+        reusedTab: false,
+        url: book.sourceLocator,
+      };
+    }
+    throw new Error("这条划线没有关联的微信读书或网页来源链接");
+  });
+
+  ipc.handle("library:open-book-in-browser", async (_win, bookId: string) => {
+    if (!state.browserService) throw new Error("内置浏览器未就绪");
+    const book = requireDb().getBook(bookId);
+    if (!book) throw new Error("找不到这本书");
+    const wereadBookId = extractWeReadBookId(book.sourceLocator);
+    if (wereadBookId) {
+      const url = buildWeReadBookReaderUrl(wereadBookId);
+      await state.browserService.openUrl(url, { newTab: false });
+      return { bookTitle: book.title, url };
+    }
+    if (/^https?:\/\//i.test(book.sourceLocator)) {
+      await state.browserService.openUrl(book.sourceLocator, { newTab: false });
+      return { bookTitle: book.title, url: book.sourceLocator };
+    }
+    throw new Error("这本书没有关联的微信读书或网页原文链接");
   });
 
   ipc.handle("library:random-recall", (_win, excludeId?: string) =>

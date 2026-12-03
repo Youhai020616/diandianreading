@@ -1,10 +1,11 @@
 /** Workspace-level constants and pure helpers shared by App and its layout pieces. */
 import type { NotebookRecord } from "../types/desktop";
 
-export type StudioTab = "discover" | "library" | "notes" | "studio" | "notebook" | "router";
+export type StudioTab = "discover" | "bookshelf" | "library" | "notes" | "studio" | "notebook" | "router";
 
 export const TAB_LABELS: Record<StudioTab, string> = {
   discover: "搜书发现",
+  bookshelf: "我的书架",
   library: "图书馆",
   notes: "阅读笔记",
   studio: "创作草稿",

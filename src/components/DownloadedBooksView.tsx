@@ -3,6 +3,7 @@ import type { DownloadedBookFile, LocalBookImportResult } from "../types/desktop
 import { supportsWeReadImport } from "../../electron/router/wereadFormats";
 import { formatUserError } from "../utils/formatError";
 import { IconClose, IconExternalLink, IconFileText, IconFolder, IconHistory, IconPlus, IconMoreHorizontal, IconRefresh, IconSearch, IconUpload } from "./Icons";
+import { WeReadShelfGrid } from "./WeReadShelfGrid";
 import "./DownloadedBooksView.css";
 
 interface DownloadedBooksViewProps {
@@ -17,6 +18,10 @@ interface DownloadedBooksViewProps {
   onImport: (file: DownloadedBookFile) => void;
   onOpenConnections: () => void;
   onOpenWeReadShelf: () => void;
+  enableWeReadShelf?: boolean;
+  onOpenWeReadBook?: (wereadBookId: string) => void;
+  onOpenNotesBook?: (localBookId: string) => void;
+  onDataChanged?: () => void;
   onNotify: (message: string, tone?: "info" | "success" | "error") => void;
 }
 
@@ -119,7 +124,8 @@ function FileActions({ title, openExternal, locate, importWeRead, uploading }: {
 }
 
 export function DownloadedBooksView({ files, loading, error, onRefresh, onDiscover, onOpenHistoryImport, onRead, onNotify,
-  imports, onImport, onOpenConnections, onOpenWeReadShelf }: DownloadedBooksViewProps) {
+  imports, onImport, onOpenConnections, onOpenWeReadShelf, enableWeReadShelf, onOpenWeReadBook, onOpenNotesBook, onDataChanged }: DownloadedBooksViewProps) {
+  const [shelfTab, setShelfTab] = useState<"weread" | "local">(enableWeReadShelf ? "weread" : "local");
   const [query, setQuery] = useState("");
   const [importing, setImporting] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -197,33 +203,67 @@ export function DownloadedBooksView({ files, loading, error, onRefresh, onDiscov
     <div className="chat-view downloaded-books">
       <header className="view-header">
         <div className="view-header-left">
-          <h1 className="view-title">本地书库</h1>
+          <h1 className="view-title">我的书架</h1>
           {(files.length > 0 || (!loading && !error)) && <span className="badge">{files.length} 本书</span>}
         </div>
         <div className="view-header-right">
-          <button type="button" className="btn sm primary" popoverTarget={importMenuId} disabled={importing}>
-            <IconPlus size={14} />{importing ? "正在导入…" : "导入书籍"}
-          </button>
-          <div id={importMenuId} ref={importMenu} popover="auto" className="downloaded-book-menu" aria-label="导入来源">
-            <button type="button" onClick={() => void runImport("files")}><IconFileText size={14} />选择文件…</button>
-            <button type="button" onClick={() => void runImport("directory")}><IconFolder size={14} />选择文件夹…</button>
-            <button type="button" onClick={() => { importMenu.current?.hidePopover(); setPasteOpen(true); content.current?.scrollTo({ top: 0 }); }}>
-              <IconPlus size={14} />粘贴文本…
-            </button>
-            <button type="button" onClick={() => { importMenu.current?.hidePopover(); onOpenHistoryImport(); }}>
-              <IconHistory size={14} />从 Z-Library 下载历史导入
-            </button>
-          </div>
-          <button type="button" className="btn sm ghost" onClick={() => void showInFolder()}>
-            <IconFolder size={14} />打开下载目录
-          </button>
-          <button type="button" className="btn sm ghost" onClick={() => { setCoverRefresh(value => value + 1); onRefresh(); }} disabled={loading}>
-            <IconRefresh size={14} />刷新
-          </button>
+          {(!enableWeReadShelf || shelfTab === "local") && (
+            <>
+              <button type="button" className="btn sm primary" popoverTarget={importMenuId} disabled={importing}>
+                <IconPlus size={14} />{importing ? "正在导入…" : "导入书籍"}
+              </button>
+              <div id={importMenuId} ref={importMenu} popover="auto" className="downloaded-book-menu" aria-label="导入来源">
+                <button type="button" onClick={() => void runImport("files")}><IconFileText size={14} />选择文件…</button>
+                <button type="button" onClick={() => void runImport("directory")}><IconFolder size={14} />选择文件夹…</button>
+                <button type="button" onClick={() => { importMenu.current?.hidePopover(); setPasteOpen(true); content.current?.scrollTo({ top: 0 }); }}>
+                  <IconPlus size={14} />粘贴文本…
+                </button>
+                <button type="button" onClick={() => { importMenu.current?.hidePopover(); onOpenHistoryImport(); }}>
+                  <IconHistory size={14} />从 Z-Library 下载历史导入
+                </button>
+              </div>
+              <button type="button" className="btn sm ghost" onClick={() => void showInFolder()}>
+                <IconFolder size={14} />打开下载目录
+              </button>
+              <button type="button" className="btn sm ghost" onClick={() => { setCoverRefresh(value => value + 1); onRefresh(); }} disabled={loading}>
+                <IconRefresh size={14} />刷新
+              </button>
+            </>
+          )}
         </div>
       </header>
 
+      {enableWeReadShelf && (
+        <div className="library-subbar">
+          <div className="section-tabs">
+            <button
+              type="button"
+              className={`section-tab ${shelfTab === "weread" ? "active" : ""}`}
+              onClick={() => setShelfTab("weread")}
+            >
+              微信读书书架
+            </button>
+            <button
+              type="button"
+              className={`section-tab ${shelfTab === "local" ? "active" : ""}`}
+              onClick={() => setShelfTab("local")}
+            >
+              本地电子书 ({files.length})
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="studio-scroll downloaded-books-content" ref={content}>
+        {enableWeReadShelf && shelfTab === "weread" ? (
+          <WeReadShelfGrid
+            onOpenWeReadBook={onOpenWeReadBook}
+            onOpenNotesBook={onOpenNotesBook}
+            onDataChanged={onDataChanged}
+            onNotify={onNotify}
+          />
+        ) : (
+        <>
         {pasteOpen && (
           <form className="shelf-text-import" aria-label="粘贴文本" onSubmit={event => { event.preventDefault(); void runImport("text"); }}>
             <label>书名<input autoFocus value={title} maxLength={200} placeholder="留空时使用正文首行"
@@ -306,6 +346,8 @@ export function DownloadedBooksView({ files, loading, error, onRefresh, onDiscov
               );
             })}
           </ul>
+        )}
+        </>
         )}
       </div>
     </div>

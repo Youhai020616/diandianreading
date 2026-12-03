@@ -140,19 +140,20 @@ function connect(port: MessagePort) {
     void view.addAnnotation({ value }, remove).catch(() => {});
   };
   function updateMarks(items: ReaderMark[]) {
+    const prevMarks = marks;
     const next = new Map(items.map(({ locator, isHighlighted, color }) =>
       [locator, { shown: isHighlighted, color: color ?? "yellow" }] as const));
-    if (ready) {
-      for (const [value, mark] of marks) if (mark.shown && !next.get(value)?.shown) setMark(value, true);
-      // Adding an annotation redraws it, which also applies a changed color.
-      for (const [value, mark] of next) {
-        const previous = marks.get(value);
-        if (mark.shown && (!previous?.shown || previous.color !== mark.color)) setMark(value);
-      }
-    }
     marks = next;
     sectionAnchors = undefined;
     documentRanges = new WeakMap();
+    if (ready) {
+      for (const [value, mark] of prevMarks) if (mark.shown && !next.get(value)?.shown) setMark(value, true);
+      // Adding an annotation redraws it, which also applies a changed color.
+      for (const [value, mark] of next) {
+        const previous = prevMarks.get(value);
+        if (mark.shown && (!previous?.shown || previous.color !== mark.color)) setMark(value);
+      }
+    }
   }
   function anchorsForSection(index: number) {
     if (!sectionAnchors) {

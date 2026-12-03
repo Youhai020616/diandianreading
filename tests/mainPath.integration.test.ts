@@ -59,17 +59,27 @@ it("runs capture → dedupe → revisions → card → Obsidian conflict copy en
   expect(html).not.toContain("<img src=x");
   expect(html).toContain("&lt;script&gt;");
 
-  // 4. Export, edit the note in Obsidian, export again: the edit survives and a conflict copy appears.
+  // 4. Export, append user notes outside managed block -> merges cleanly without conflict.
   const first = exportBookToObsidian(db, vault, book.id);
   expect(first.status).toBe("written");
   const notePath = path.join(vault, first.writtenRelativePath);
-  fs.appendFileSync(notePath, "\n我在 Obsidian 里补充的想法\n");
+  fs.appendFileSync(notePath, "\n## 我在 Obsidian 里补充的想法\n");
   db.addHighlight({ bookId: book.id, quote: "第二条划线，促使再次导出" });
-  const second = exportBookToObsidian(db, vault, book.id);
-  expect(second.status).toBe("conflict");
-  expect(second.writtenRelativePath.endsWith(".diandian-conflict.md")).toBe(true);
-  expect(fs.readFileSync(notePath, "utf8")).toContain("我在 Obsidian 里补充的想法");
-  expect(fs.readFileSync(path.join(vault, second.writtenRelativePath), "utf8")).toContain("第二条划线");
+  const merged = exportBookToObsidian(db, vault, book.id);
+  expect(merged.status).toBe("merged");
+  expect(merged.preservedUserEdits).toBe(true);
+  const afterMerge = fs.readFileSync(notePath, "utf8");
+  expect(afterMerge).toContain("我在 Obsidian 里补充的想法");
+  expect(afterMerge).toContain("第二条划线，促使再次导出");
+
+  // 5. Editing directly inside the managed block still protects with a conflict copy.
+  fs.writeFileSync(notePath, afterMerge.replace("第二条划线，促使再次导出", "用户在同步区里手工改写"), "utf8");
+  db.addHighlight({ bookId: book.id, quote: "第三条划线，触发冲突保护" });
+  const conflict = exportBookToObsidian(db, vault, book.id);
+  expect(conflict.status).toBe("conflict");
+  expect(conflict.writtenRelativePath.endsWith(".diandian-conflict.md")).toBe(true);
+  expect(fs.readFileSync(notePath, "utf8")).toContain("用户在同步区里手工改写");
+  expect(fs.readFileSync(path.join(vault, conflict.writtenRelativePath), "utf8")).toContain("第三条划线");
 
   // The draft exports its latest human revision.
   const draftExport = exportDraftToObsidian(db, vault, draft.id);

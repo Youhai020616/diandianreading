@@ -1,5 +1,13 @@
 import { app, dialog, shell } from "electron";
-import { exportBookToObsidian, exportDraftToObsidian } from "../export/obsidianExporter";
+import {
+  exportAllBooksToObsidian,
+  exportBookToObsidian,
+  exportDraftToObsidian,
+  exportObsidianBookshelfIndex,
+  getObsidianExportConfig,
+  saveObsidianExportConfig,
+  type ObsidianExportConfig,
+} from "../export/obsidianExporter";
 import { listObsidianVaults } from "../export/obsidianVaults";
 import { ipc, requireDb, getObsidianVault, setObsidianVault, requireObsidianVault } from "../appState";
 
@@ -25,8 +33,24 @@ export function registerObsidianIpc(): void {
     return { canceled: false as const, vaultPath: setObsidianVault(res.filePaths[0]) };
   });
 
+  ipc.handle("obsidian:get-config", () => getObsidianExportConfig(requireDb()));
+
+  ipc.handle("obsidian:save-config", (_win, patch: Partial<ObsidianExportConfig>) =>
+    saveObsidianExportConfig(requireDb(), patch ?? {}),
+  );
+
   ipc.handle("obsidian:export-book", (_win, bookId: string) =>
     exportBookToObsidian(requireDb(), requireObsidianVault(), bookId),
+  );
+
+  ipc.handle(
+    "obsidian:export-all-books",
+    (_win, input?: { bookIds?: string[]; includeEmpty?: boolean }) =>
+      exportAllBooksToObsidian(requireDb(), requireObsidianVault(), input),
+  );
+
+  ipc.handle("obsidian:export-bookshelf", () =>
+    exportObsidianBookshelfIndex(requireDb(), requireObsidianVault()),
   );
 
   ipc.handle("obsidian:export-draft", (_win, draftId: string) =>

@@ -12,6 +12,7 @@ import type {
 import { BrowserPane } from "./components/BrowserPane";
 import { CookieImportModal } from "./components/CookieImportModal";
 import { DiscoverView, WEREAD_SHELF_URL } from "./components/DiscoverView";
+import { DownloadedBooksView } from "./components/DownloadedBooksView";
 import { playLibraryDoorSfx } from "./components/desktop/studyAmbientAudio";
 
 const loadBookshopLibraryView = () =>
@@ -30,6 +31,7 @@ import type { ContextAttachment } from "./components/DockedAskBar";
 import {
   IconBookOpen,
   IconCompass,
+  IconLibrary,
   IconPenLine,
   IconSearch,
   IconSquarePen,
@@ -981,7 +983,7 @@ export const App: React.FC = () => {
   } = useDownloadedBooks(notify, requestWeReadAuth);
 
   const openWorkspaceTab = (tab: StudioTab) => {
-    if (tab === "library") void refreshDownloads();
+    if (tab === "bookshelf" || tab === "library") void refreshDownloads();
     setActiveTab(tab);
     setWorkspaceOpen(true);
   };
@@ -1069,6 +1071,33 @@ export const App: React.FC = () => {
       readLocalBook(file, cfi);
     } catch (error) {
       notify(formatUserError(error, "无法定位这条划线的原文"), "error");
+    }
+  }
+
+  async function openHighlightInRightBrowser(highlightId: string) {
+    setReaderTarget(null);
+    setBrowserOpen(true);
+    try {
+      const res = await window.diandian.library.openHighlightInBrowser(highlightId);
+      if (res.mode === "cancelled") return;
+      if (res.mode === "book-only") {
+        notify(`已在右侧打开《${res.bookTitle}》，未自动匹配到该条划线，可点右侧「笔记」查看`, "info");
+      } else if (!res.reusedTab) {
+        notify(`已在右侧微信读书定位到《${res.bookTitle}》对应位置`, "success");
+      }
+    } catch (error) {
+      notify(formatUserError(error, "无法在右侧打开这条划线的原文"), "error");
+    }
+  }
+
+  async function openBookInRightBrowser(bookId: string) {
+    setReaderTarget(null);
+    setBrowserOpen(true);
+    try {
+      const res = await window.diandian.library.openBookInBrowser(bookId);
+      notify(`已在右侧打开《${res.bookTitle}》`, "info");
+    } catch (error) {
+      notify(formatUserError(error, "无法在右侧打开这本书"), "error");
     }
   }
 
@@ -1197,16 +1226,16 @@ export const App: React.FC = () => {
         setActiveTab("router");
         setWorkspaceOpen(true);
       } else if (action === "new-book" || action === "import-notes") {
-        setActiveTab("library");
+        setActiveTab("notes");
         setLibraryMode("shelf");
         setWorkspaceOpen(true);
         setLibraryMenuCommand({ kind: action, nonce: Date.now() });
       } else if (action === "sync-obsidian") {
         const bookId = selectedBookIdRef.current;
         if (!bookId) {
-          setActiveTab("library");
+          setActiveTab("notes");
           setWorkspaceOpen(true);
-          notify("请先在「我的书库」中选中一本书，再同步到 Obsidian", "info");
+          notify("请先在「阅读笔记」中选中一本书，再同步到 Obsidian", "info");
           return;
         }
         void window.diandian.obsidian
@@ -1682,11 +1711,12 @@ export const App: React.FC = () => {
   ]);
 
   const navItems: SurfRailNavItem[] = [
-    { id: "discover", label: "搜书发现", icon: <IconSearch size={15} /> },
-    { id: "library", label: TAB_LABELS.library, icon: <IconBookOpen size={15} />, count: downloadError ? undefined : downloadFiles?.length },
+    { id: "discover", label: TAB_LABELS.discover, icon: <IconSearch size={15} /> },
+    { id: "bookshelf", label: TAB_LABELS.bookshelf, icon: <IconBookOpen size={15} />, count: downloadError ? undefined : downloadFiles?.length },
+    { id: "library", label: TAB_LABELS.library, icon: <IconLibrary size={15} /> },
     { id: "notes", label: TAB_LABELS.notes, icon: <IconSquarePen size={15} />, count: books.length || undefined },
-    { id: "studio", label: "创作草稿", icon: <IconPenLine size={15} />, count: drafts.length || undefined },
-    { id: "router", label: "连接与偏好", icon: <IconCompass size={15} /> },
+    { id: "studio", label: TAB_LABELS.studio, icon: <IconPenLine size={15} />, count: drafts.length || undefined },
+    { id: "router", label: TAB_LABELS.router, icon: <IconCompass size={15} /> },
   ];
 
 
@@ -1761,7 +1791,9 @@ export const App: React.FC = () => {
             onReadBook={(file) => readLocalBook(file)}
             onCloseReaderTab={(file) => {
               setReaderTabs(tabs => tabs.filter(tab => tab.filePath !== file.filePath));
-              if (readerTarget?.file.filePath === file.filePath) openWorkspaceTab("library");
+              if (readerTarget?.file.filePath === file.filePath) {
+                openWorkspaceTab(activeTab === "library" ? "library" : "bookshelf");
+              }
             }}
             browserState={browserState}
             currentBrowserTabId={!reading && browserOpen ? browserState?.activeTabId ?? null : null}
@@ -1921,7 +1953,7 @@ export const App: React.FC = () => {
                 <DiscoverView
                   onDownloadComplete={refreshDownloads}
                   onBookMetadataChanged={handleBookMetadataChanged}
-                  onOpenDownloadLibrary={() => openWorkspaceTab("library")}
+                  onOpenDownloadLibrary={() => openWorkspaceTab("bookshelf")}
                   onSendToChat={(prompt, autoSend) => handleSendToChat(prompt, autoSend)}
                   onOpenBrowserUrl={(url, newTab) => void handleOpenBrowserUrl(url, newTab)}
                   onOpenSiteUrl={(url) => void handleOpenSiteUrl(url)}
@@ -1935,6 +1967,45 @@ export const App: React.FC = () => {
                   onNotify={notify}
                 />
               </div>
+
+              {activeTab === "bookshelf" && (
+                <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+                  <DownloadedBooksView
+                    files={downloadFiles ?? []}
+                    loading={downloadsLoading}
+                    error={downloadError}
+                    onRefresh={refreshDownloads}
+                    onDiscover={() => setActiveTab("discover")}
+                    onOpenHistoryImport={() => setHistoryImportOpen(true)}
+                    onRead={readLocalBook}
+                    imports={weReadImports}
+                    onImport={importDownloadedToWeRead}
+                    onOpenWeReadShelf={() => void handleOpenBrowserUrl(WEREAD_SHELF_URL)}
+                    enableWeReadShelf
+                    onOpenWeReadBook={(wereadBookId) => {
+                      setReaderTarget(null);
+                      setBrowserOpen(true);
+                      void window.diandian.library.openWeReadBookInBrowser(wereadBookId).catch((err) => {
+                        notify(formatUserError(err, "打开微信读书书目失败"), "error");
+                      });
+                    }}
+                    onOpenNotesBook={(bookId) => {
+                      setSelectedBookId(bookId);
+                      setLibraryMode("shelf");
+                      setActiveTab("notes");
+                    }}
+                    onDataChanged={() => {
+                      setLibraryRefreshSignal((v) => v + 1);
+                      void refreshWorkspaceData();
+                    }}
+                    onOpenConnections={() => {
+                      setRouterInitialSection("router");
+                      openWorkspaceTab("router");
+                    }}
+                    onNotify={notify}
+                  />
+                </div>
+              )}
 
               {workspaceOpen && activeTab === "library" && (
                 <Suspense fallback={null}>
@@ -1980,6 +2051,8 @@ export const App: React.FC = () => {
                 <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
                   <LibraryView
                     onOpenOriginal={openHighlightInBook}
+                    onOpenHighlightInBrowser={openHighlightInRightBrowser}
+                    onOpenBookInBrowser={openBookInRightBrowser}
                     refreshSignal={libraryRefreshSignal}
                     selectedBookId={selectedBookId}
                     onSelectBookId={setSelectedBookId}
@@ -2078,7 +2151,7 @@ export const App: React.FC = () => {
                 onOpenModelSettings={() => setSettingsOpen(true)}
                 initialLocator={readerTarget.cfi}
                 onTitle={updateReaderTitle}
-                onBack={() => openWorkspaceTab("library")}
+                onBack={() => openWorkspaceTab(activeTab === "library" ? "library" : "bookshelf")}
                 onMinimize={() => void minimizeReaderWithGenie()}
                 onAsk={(quote, title) => handleSendToChat(`我在读《${title}》时选中了这段话：\n\n「${quote}」\n\n请帮我解读这段话。`, false)}
                 onNotesChanged={() => setLibraryRefreshSignal(n => n + 1)}

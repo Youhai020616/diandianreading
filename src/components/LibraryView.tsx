@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   BookRecord,
   HighlightRecord,
+  HighlightSortOrder,
 } from "../types/desktop";
 import { ObsidianExportAction } from "./ObsidianExportAction";
 import { LibraryBookCover } from "./LibraryBookCover";
@@ -22,7 +23,6 @@ import {
   IconRefresh,
   IconSearch,
   IconSparkles,
-  IconSplit,
   IconTrash,
   IconUpload,
   IconWand,
@@ -36,8 +36,27 @@ const SOURCE_LABELS: Record<string, string> = {
   manual: "手动记录",
 };
 
+const WEREAD_COLOR_META: Record<number, { label: string; color: string }> = {
+  1: { label: "红色", color: "#e05252" },
+  2: { label: "紫色", color: "#9065e8" },
+  3: { label: "蓝色", color: "#3b82f6" },
+  4: { label: "绿色", color: "#22a06b" },
+  5: { label: "黄色", color: "#eab308" },
+};
+
+function formatReadingTimeShort(seconds?: number): string {
+  if (!seconds || seconds <= 0) return "";
+  const mins = Math.round(seconds / 60);
+  if (mins < 60) return `${Math.max(1, mins)} 分钟`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+}
+
 interface LibraryViewProps {
   onOpenOriginal: (highlightId: string) => void;
+  onOpenHighlightInBrowser?: (highlightId: string) => Promise<void> | void;
+  onOpenBookInBrowser?: (bookId: string) => Promise<void> | void;
   refreshSignal: number;
   selectedBookId?: string | null;
   onSelectBookId?: (bookId: string | null) => void;
@@ -53,10 +72,12 @@ interface LibraryViewProps {
   onMenuCommandHandled?: () => void;
 }
 
-const SUGGESTED_THEMES = ["习惯", "系统", "自由", "激励", "长期", "认知", "关系", "决策"];
+type GlobalSearchFilter = "all" | "with-note" | "weread" | "local";
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
   onOpenOriginal,
+  onOpenHighlightInBrowser,
+  onOpenBookInBrowser,
   refreshSignal,
   selectedBookId: controlledBookId,
   onSelectBookId,
@@ -92,13 +113,26 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   );
   const [highlights, setHighlights] = useState<HighlightRecord[]>([]);
   const [capturing, setCapturing] = useState(false);
+  const [locatingHighlightId, setLocatingHighlightId] = useState<string | null>(null);
 
-  // Cross-book viewpoint collision
+  // Global highlight search (replaces legacy collision wall)
   const [themeQuery, setThemeQuery] = useState("");
+  const [searchFilter, setSearchFilter] = useState<GlobalSearchFilter>("all");
+  const [visibleSearchCount, setVisibleSearchCount] = useState(40);
   const [collisionHits, setCollisionHits] = useState<
     Array<HighlightRecord & { bookTitle: string; bookAuthor: string }>
   >([]);
   const [collisionLoading, setCollisionLoading] = useState(false);
+  const searchSeqRef = useRef(0);
+  const [bookHighlightQuery, setBookHighlightQuery] = useState("");
+  const [bookSortOrder, setBookSortOrder] = useState<HighlightSortOrder>("book");
+  const [bookFilter, setBookFilter] = useState<string>("all");
+  const [syncingAllObsidian, setSyncingAllObsidian] = useState(false);
+  useEffect(() => {
+    setBookHighlightQuery("");
+    setBookFilter("all");
+  }, [selectedBookId]);
+  useEffect(() => setVisibleSearchCount(40), [themeQuery, searchFilter]);
 
   // Add highlight inline
   const [newQuote, setNewQuote] = useState("");
@@ -150,30 +184,35 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     [setSelectedBookId],
   );
 
-  const loadHighlights = useCallback(async (bookId: string | null) => {
+  const loadHighlights = useCallback(async (bookId: string | null, sort: HighlightSortOrder = bookSortOrder) => {
     if (!bookId) {
       setHighlights([]);
       return;
     }
-    const list = await window.diandian.library.listHighlights(bookId);
+    const list = await window.diandian.library.listHighlights(bookId, "", sort);
     setHighlights(list);
-  }, []);
+  }, [bookSortOrder]);
 
   useEffect(() => {
     void loadBooks();
   }, [loadBooks, refreshSignal]);
 
   useEffect(() => {
-    void loadHighlights(selectedBookId);
-  }, [selectedBookId, loadHighlights, refreshSignal]);
+    void loadHighlights(selectedBookId, bookSortOrder);
+  }, [selectedBookId, bookSortOrder, loadHighlights, refreshSignal]);
 
   const runCollisionSearch = useCallback(async (q: string) => {
+    const seq = ++searchSeqRef.current;
     setCollisionLoading(true);
     try {
-      const rows = await window.diandian.library.searchHighlights(q.trim(), 80);
-      setCollisionHits(rows);
+      const rows = await window.diandian.library.searchHighlights(q.trim(), 2000);
+      if (seq === searchSeqRef.current) {
+        setCollisionHits(rows);
+      }
     } finally {
-      setCollisionLoading(false);
+      if (seq === searchSeqRef.current) {
+        setCollisionLoading(false);
+      }
     }
   }, []);
 
@@ -183,12 +222,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
   }, [viewMode, themeQuery, runCollisionSearch, refreshSignal]);
 
+  const filteredSearchHits = useMemo(() => {
+    if (searchFilter === "all") return collisionHits;
+    if (searchFilter === "with-note") return collisionHits.filter((item) => Boolean(item.note.trim()));
+    if (searchFilter === "weread") return collisionHits.filter((item) => item.source === "weread");
+    return collisionHits.filter((item) => item.source !== "weread");
+  }, [collisionHits, searchFilter]);
+
   const groupedCollision = useMemo(() => {
     const map = new Map<
       string,
       { bookId: string; bookTitle: string; bookAuthor: string; items: Array<HighlightRecord & { bookTitle: string; bookAuthor: string }> }
     >();
-    for (const item of collisionHits) {
+    for (const item of filteredSearchHits) {
       const existing = map.get(item.bookId);
       if (existing) {
         existing.items.push(item);
@@ -202,9 +248,82 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       }
     }
     return [...map.values()].sort((a, b) => b.items.length - a.items.length);
-  }, [collisionHits]);
+  }, [filteredSearchHits]);
 
+  const availableBookColors = useMemo(() => {
+    const found = new Set<number>();
+    for (const h of highlights) {
+      if (h.colorStyle !== undefined && WEREAD_COLOR_META[h.colorStyle]) {
+        found.add(h.colorStyle);
+      }
+    }
+    return [...found].sort((a, b) => a - b);
+  }, [highlights]);
+
+  const bookReviewCount = useMemo(
+    () => highlights.filter((h) => h.entryKind === "review").length,
+    [highlights],
+  );
+
+  const visibleHighlights = useMemo(() => {
+    let list = highlights;
+    if (bookFilter === "with-note") {
+      list = list.filter((h) => Boolean(h.note.trim()));
+    } else if (bookFilter === "review") {
+      list = list.filter((h) => h.entryKind === "review");
+    } else if (bookFilter.startsWith("color:")) {
+      const targetColor = Number(bookFilter.slice(6));
+      list = list.filter((h) => h.colorStyle === targetColor);
+    }
+    const q = bookHighlightQuery.trim().toLowerCase();
+    if (!q) return list;
+    const terms = q.split(/\s+/).filter(Boolean);
+    return list.filter((h) => {
+      const hay = `${h.chapter}\n${h.quote}\n${h.note}`.toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    });
+  }, [highlights, bookHighlightQuery, bookFilter]);
+
+  const booksById = useMemo(() => new Map(books.map((b) => [b.id, b])), [books]);
   const selectedBook = books.find((b) => b.id === selectedBookId) ?? null;
+  const selectedBookHasWebLocator = Boolean(selectedBook && /^https?:\/\//i.test(selectedBook.sourceLocator));
+
+  const handleJumpHighlightToBrowser = async (highlightId: string) => {
+    if (!onOpenHighlightInBrowser) return;
+    setLocatingHighlightId(highlightId);
+    try {
+      await onOpenHighlightInBrowser(highlightId);
+    } finally {
+      setLocatingHighlightId((current) => (current === highlightId ? null : current));
+    }
+  };
+
+  const handleBatchExportObsidian = async () => {
+    setSyncingAllObsidian(true);
+    try {
+      const { vaultPath } = await window.diandian.obsidian.getVault();
+      if (!vaultPath) {
+        onNotify("请先在「连接与偏好 → 导出到 Obsidian」或单本书中连接 Obsidian 笔记库", "info");
+        return;
+      }
+      const res = await window.diandian.obsidian.exportAllBooks();
+      const parts = [
+        `共 ${res.totalBooks} 本`,
+        res.writtenCount ? `写入 ${res.writtenCount}` : "",
+        res.mergedCount ? `无损合并 ${res.mergedCount}` : "",
+        res.unchangedCount ? `未变化跳过 ${res.unchangedCount}` : "",
+        res.conflictCount ? `冲突 ${res.conflictCount}` : "",
+      ].filter(Boolean);
+      onNotify(
+        `Obsidian 批量同步完成：${parts.join("，")}`,
+        res.errors.length > 0 || res.conflictCount > 0 ? "info" : "success",
+      );
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "批量同步到 Obsidian 失败", "error");
+    } finally {
+      setSyncingAllObsidian(false);
+    }
+  };
 
   const handleOpenWeReadSync = () => setWeReadModalOpen(true);
 
@@ -359,130 +478,219 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             className={`section-tab ${viewMode === "shelf" ? "active" : ""}`}
             onClick={() => setViewMode("shelf")}
           >
-            按书查看划线
+            按书查看
           </button>
           <button
             type="button"
             className={`section-tab ${viewMode === "collision" ? "active" : ""}`}
             onClick={() => setViewMode("collision")}
           >
-            跨书观点碰撞
+            全部划线检索
           </button>
         </div>
-        <button
-          type="button"
-          className="btn sm ghost"
-          onClick={() => setPosterModalOpen(true)}
-          title="生成本月跨源阅读月报海报"
-        >
-          <IconCard size={13} />
-          <span>阅读月报</span>
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {books.length > 0 && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={syncingAllObsidian}
+              onClick={() => void handleBatchExportObsidian()}
+              title="将全部带笔记书目增量同步到已连接的 Obsidian 笔记库（自动保留手写内容）"
+            >
+              <IconRefresh size={13} />
+              <span>{syncingAllObsidian ? "同步 Obsidian…" : "全部同步到 Obsidian"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn sm ghost"
+            onClick={() => setPosterModalOpen(true)}
+            title="生成本月跨源阅读月报海报"
+          >
+            <IconCard size={13} />
+            <span>阅读月报</span>
+          </button>
+        </div>
       </div>
 
       {viewMode === "collision" ? (
         <div className="studio-scroll">
           <div className="surf-doc-container">
             <section className="surf-plain-section" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, letterSpacing: "-0.015em" }}>
-                    跨书观点碰撞 &amp; 主题对照
-                  </h3>
-                  <div style={{ fontSize: 12.5, color: "var(--ink-muted)", marginTop: 3 }}>
-                    输入任意关键词，把你所有书里关于同一问题的划线按书目并排呈现，一键生成多书思辨对照笔记。
-                  </div>
+              <div className="search-row">
+                <div className="search-box">
+                  <IconSearch size={14} />
+                  <input
+                    className="input"
+                    value={themeQuery}
+                    onChange={(e) => setThemeQuery(e.target.value)}
+                    placeholder={`在全部 ${books.length} 本书里搜划线、想法或章节（支持空格多词）…`}
+                    autoFocus
+                  />
                 </div>
-                <button
-                  type="button"
-                  className="btn sm primary"
-                  disabled={groupedCollision.length === 0}
-                  onClick={handleGenerateCollisionReport}
-                >
-                  <IconSparkles size={13} />
-                  <span>AI 生成碰撞报告</span>
-                </button>
+                {themeQuery && (
+                  <button type="button" className="btn sm ghost" onClick={() => setThemeQuery("")}>
+                    清空
+                  </button>
+                )}
               </div>
 
-            <div className="search-row">
-              <div className="search-box">
-                <IconSearch size={14} />
-                <input
-                  className="input"
-                  value={themeQuery}
-                  onChange={(e) => setThemeQuery(e.target.value)}
-                  placeholder="输入碰撞主题词，如：激励、习惯、系统、自由、护城河…"
-                />
-              </div>
-            </div>
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                  {(
+                    [
+                      { id: "all", label: "全部" },
+                      { id: "with-note", label: "仅看有想法" },
+                      { id: "weread", label: "微信读书" },
+                      { id: "local", label: "本地与手动" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`quick-chip ${searchFilter === opt.id ? "active" : ""}`}
+                      style={
+                        searchFilter === opt.id
+                          ? { background: "var(--accent-soft)", color: "var(--accent-hover)", borderColor: "var(--accent-border)" }
+                          : undefined
+                      }
+                      onClick={() => setSearchFilter(opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
 
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-              <span style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>快捷主题：</span>
-              {SUGGESTED_THEMES.map((kw) => (
-                <button
-                  key={kw}
-                  type="button"
-                  className="quick-chip"
-                  onClick={() => setThemeQuery(kw)}
-                >
-                  {kw}
-                </button>
-              ))}
-              {themeQuery && (
-                <button type="button" className="quick-chip" onClick={() => setThemeQuery("")}>
-                  显示全部
-                </button>
-              )}
-            </div>
-          </section>
-
-          {collisionLoading ? (
-            <div className="muted-box">正在跨书检索历史划线…</div>
-          ) : groupedCollision.length === 0 ? (
-            <div className="muted-box">
-              阅读笔记中没有匹配「{themeQuery || "全部"}」的划线。可以同步微信读书或导入 Kindle 笔记。
-            </div>
-          ) : (
-            <>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--ink-secondary)" }}>
-                <IconSplit size={14} />
-                <span>
-                  命中 <strong>{groupedCollision.length}</strong> 本书 · 共 <strong>{collisionHits.length}</strong> 条相关划线
-                </span>
+                {themeQuery.trim() && groupedCollision.length >= 2 && (
+                  <button
+                    type="button"
+                    className="btn sm soft"
+                    onClick={handleGenerateCollisionReport}
+                    title="让 AI 基于检索到的多书划线整理一份观点对比笔记"
+                  >
+                    <IconSparkles size={12} />
+                    <span>AI 对比这 {groupedCollision.length} 本书</span>
+                  </button>
+                )}
               </div>
-              <div className="collision-grid">
-                {groupedCollision.map((group) => (
-                  <article key={group.bookId} className="editorial-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-                      <h4 style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: 15 }}>
-                        《{group.bookTitle}》
-                      </h4>
-                      <span className="badge">{group.items.length} 条</span>
-                    </div>
-                    {group.bookAuthor && (
-                      <div style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: -6 }}>
-                        {group.bookAuthor}
-                      </div>
-                    )}
-                    <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-                      {group.items.slice(0, 6).map((item) => (
-                        <div key={item.id} style={{ paddingLeft: 10, borderLeft: "2px solid var(--accent-border)" }}>
-                          <div style={{ fontFamily: "var(--font-serif)", fontSize: 13.5, lineHeight: 1.65 }}>
-                            {item.quote}
-                          </div>
-                          {item.note && (
-                            <div style={{ fontSize: 12, color: "var(--accent-hover)", marginTop: 4 }}>
-                              想法：{item.note}
-                            </div>
-                          )}
+            </section>
+
+            {collisionLoading ? (
+              <div className="muted-box">正在检索全部划线与想法…</div>
+            ) : filteredSearchHits.length === 0 ? (
+              <div className="muted-box">
+                {themeQuery.trim()
+                  ? `没有找到包含「${themeQuery.trim()}」的划线或想法。`
+                  : "当前筛选条件下暂无划线记录。"}
+              </div>
+            ) : (
+              <>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 12.5, color: "var(--ink-muted)", marginBottom: 8 }}>
+                  <span>
+                    共 <strong style={{ color: "var(--ink)" }}>{filteredSearchHits.length}</strong> 条划线 · 来自{" "}
+                    <strong style={{ color: "var(--ink)" }}>{groupedCollision.length}</strong> 本书
+                    {!themeQuery.trim() && collisionHits.length >= 2000 ? "（默认展示最近 2000 条，输入关键词可全文检索）" : ""}
+                  </span>
+                </div>
+
+                <div className="highlight-list">
+                  {filteredSearchHits.slice(0, visibleSearchCount).map((item) => {
+                    const groupBook = booksById.get(item.bookId);
+                    const canJumpBrowser = Boolean(
+                      onOpenHighlightInBrowser && groupBook && /^https?:\/\//i.test(groupBook.sourceLocator),
+                    );
+                    return (
+                      <article key={item.id} className="highlight-card">
+                        <div className="highlight-chapter">
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="btn sm ghost"
+                              style={{ padding: "0 4px", height: "auto", fontWeight: 600, color: "var(--ink)" }}
+                              onClick={() => {
+                                setSelectedBookId(item.bookId);
+                                setViewMode("shelf");
+                              }}
+                              title="切到这本书的全部笔记"
+                            >
+                              《{item.bookTitle}》
+                            </button>
+                            {item.chapter && <span style={{ color: "var(--ink-muted)" }}>· {item.chapter}</span>}
+                          </span>
+                          <span className="badge">{SOURCE_LABELS[item.source] ?? item.source}</span>
                         </div>
-                      ))}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </>
-          )}
+
+                        <blockquote className="highlight-quote">{item.quote}</blockquote>
+
+                        {item.note && (
+                          <div className="highlight-note">
+                            <strong style={{ color: "var(--accent)", marginRight: 6 }}>我的想法</strong>
+                            {item.note}
+                          </div>
+                        )}
+
+                        <div className="highlight-footer">
+                          {item.cfi ? (
+                            <button type="button" className="btn sm ghost" onClick={() => onOpenOriginal(item.id)}>
+                              <IconBookOpen size={12} />回到原文
+                            </button>
+                          ) : canJumpBrowser ? (
+                            <button
+                              type="button"
+                              className="btn sm ghost"
+                              onClick={() => void handleJumpHighlightToBrowser(item.id)}
+                              title="在右侧内置浏览器跳到这条划线的位置"
+                            >
+                              <IconBookOpen size={12} />
+                              <span>{locatingHighlightId === item.id ? "定位中…" : "右侧定位"}</span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="btn sm ghost"
+                            onClick={() =>
+                              onSendToDraft({
+                                quote: item.quote,
+                                comment: item.note,
+                                bookTitle: item.bookTitle,
+                                author: item.bookAuthor,
+                              })
+                            }
+                          >
+                            <IconPenLine size={12} />
+                            <span>写入草稿</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn sm ghost"
+                            onClick={() =>
+                              onSendToChat(
+                                `我在《${item.bookTitle}》里读到这句话：\n\n> ${item.quote}\n${item.note ? `\n我的想法：${item.note}\n` : ""}\n请帮我深度拆解并延伸讨论。`,
+                              )
+                            }
+                          >
+                            <IconSparkles size={12} />
+                            <span>共读</span>
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {filteredSearchHits.length > visibleSearchCount && (
+                  <div style={{ display: "flex", justifyContent: "center", marginTop: 14 }}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => setVisibleSearchCount((n) => n + 60)}
+                    >
+                      加载更多（剩余 {filteredSearchHits.length - visibleSearchCount} 条）
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       ) : (
@@ -527,6 +735,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           {selectedBook.publisher && <span>· {selectedBook.publisher}</span>}
                           {selectedBook.publishedYear && <span>· {selectedBook.publishedYear}</span>}
                           <span className="badge">{selectedBook.highlightCount} 条笔记</span>
+                          {selectedBook.category && <span className="badge">{selectedBook.category}</span>}
+                          {selectedBook.readingStatus === "finished" && (
+                            <span className="badge sage">
+                              已读完{selectedBook.finishedAt ? ` · ${selectedBook.finishedAt}` : ""}
+                            </span>
+                          )}
+                          {selectedBook.readingStatus === "reading" && (
+                            <span className="badge accent">
+                              在读{selectedBook.readingProgress ? ` ${selectedBook.readingProgress}%` : ""}
+                            </span>
+                          )}
+                          {Boolean(selectedBook.readingTimeSec) && (
+                            <span className="badge">读了 {formatReadingTimeShort(selectedBook.readingTimeSec)}</span>
+                          )}
                         </div>
                         {selectedBook.description && (
                           <div className="book-hero-description">
@@ -559,6 +781,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             <IconPlus size={12} />
                             <span>记一条划线</span>
                           </button>
+                          {selectedBookHasWebLocator && onOpenBookInBrowser && (
+                            <button
+                              type="button"
+                              className="btn sm"
+                              onClick={() => void onOpenBookInBrowser(selectedBook.id)}
+                              title="在右侧内置浏览器打开这本书"
+                            >
+                              <IconBookOpen size={12} />
+                              <span>右侧读原书</span>
+                            </button>
+                          )}
                           <ObsidianExportAction key={selectedBook.id} kind="book" itemId={selectedBook.id} title={selectedBook.title} />
                           <ActionMenu
                             icon={<IconMoreHorizontal size={15} />}
@@ -627,17 +860,156 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </section>
                   )}
 
+                  {highlights.length > 0 && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                          <button
+                            type="button"
+                            className="quick-chip"
+                            style={
+                              bookFilter === "all"
+                                ? { background: "var(--accent-soft)", color: "var(--accent-hover)", borderColor: "var(--accent-border)" }
+                                : undefined
+                            }
+                            onClick={() => setBookFilter("all")}
+                          >
+                            全部 ({highlights.length})
+                          </button>
+                          <button
+                            type="button"
+                            className="quick-chip"
+                            style={
+                              bookFilter === "with-note"
+                                ? { background: "var(--accent-soft)", color: "var(--accent-hover)", borderColor: "var(--accent-border)" }
+                                : undefined
+                            }
+                            onClick={() => setBookFilter("with-note")}
+                          >
+                            有想法
+                          </button>
+                          {bookReviewCount > 0 && (
+                            <button
+                              type="button"
+                              className="quick-chip"
+                              style={
+                                bookFilter === "review"
+                                  ? { background: "var(--accent-soft)", color: "var(--accent-hover)", borderColor: "var(--accent-border)" }
+                                  : undefined
+                              }
+                              onClick={() => setBookFilter("review")}
+                            >
+                              整书书评 ({bookReviewCount})
+                            </button>
+                          )}
+                          {availableBookColors.map((c) => {
+                            const meta = WEREAD_COLOR_META[c]!;
+                            const active = bookFilter === `color:${c}`;
+                            return (
+                              <button
+                                key={c}
+                                type="button"
+                                className="quick-chip"
+                                style={
+                                  active
+                                    ? { background: "var(--accent-soft)", color: "var(--accent-hover)", borderColor: "var(--accent-border)" }
+                                    : undefined
+                                }
+                                onClick={() => setBookFilter(active ? "all" : `color:${c}`)}
+                                title={`按微信读书${meta.label}划线筛选`}
+                              >
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    width: 8,
+                                    height: 8,
+                                    borderRadius: "50%",
+                                    background: meta.color,
+                                    marginRight: 4,
+                                  }}
+                                />
+                                {meta.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div style={{ display: "inline-flex", gap: 4 }}>
+                          <button
+                            type="button"
+                            className={`btn sm ${bookSortOrder === "book" ? "soft" : "ghost"}`}
+                            onClick={() => setBookSortOrder("book")}
+                            title="按原书章节与正文先后顺序展示"
+                          >
+                            按章节顺序
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn sm ${bookSortOrder === "recent" ? "soft" : "ghost"}`}
+                            onClick={() => setBookSortOrder("recent")}
+                            title="按划线创建时间从新到旧展示"
+                          >
+                            按最新时间
+                          </button>
+                        </div>
+                      </div>
+
+                      {highlights.length >= 8 && (
+                        <div className="search-row" style={{ marginBottom: 0 }}>
+                          <div className="search-box">
+                            <IconSearch size={14} />
+                            <input
+                              className="input"
+                              value={bookHighlightQuery}
+                              onChange={(e) => setBookHighlightQuery(e.target.value)}
+                              placeholder={`在本书 ${highlights.length} 条划线与想法中搜索…`}
+                            />
+                          </div>
+                          {bookHighlightQuery && (
+                            <button type="button" className="btn sm ghost" onClick={() => setBookHighlightQuery("")}>
+                              清空 ({visibleHighlights.length}/{highlights.length})
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="highlight-list">
                     {highlights.length === 0 ? (
                       <div className="muted-box">这本书还没有划线。可以从右上角「添加笔记」同步微信读书或采集右侧页面，也可以点「记一条划线」手动记录。</div>
+                    ) : visibleHighlights.length === 0 ? (
+                      <div className="muted-box">当前筛选或搜索条件下没有匹配的划线或想法。</div>
                     ) : (
-                      highlights.map((h) => (
+                      visibleHighlights.map((h) => {
+                        const colorMeta = h.colorStyle !== undefined ? WEREAD_COLOR_META[h.colorStyle] : undefined;
+                        return (
                         <article key={h.id} className="highlight-card">
                           <div className="highlight-chapter">
-                            <span>{h.chapter || "未标注章节"}</span>
-                            <span className="badge">{SOURCE_LABELS[h.source] ?? h.source}</span>
+                            <span>{h.chapter || (h.entryKind === "review" ? "整书书评" : "未标注章节")}</span>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              {h.entryKind === "review" && <span className="badge accent">整书书评</span>}
+                              {colorMeta && (
+                                <span
+                                  title={`微信读书${colorMeta.label}划线`}
+                                  style={{
+                                    display: "inline-block",
+                                    width: 8,
+                                    height: 8,
+                                    borderRadius: "50%",
+                                    background: colorMeta.color,
+                                  }}
+                                />
+                              )}
+                              <span className="badge">{SOURCE_LABELS[h.source] ?? h.source}</span>
+                            </span>
                           </div>
-                          <blockquote className="highlight-quote">{h.quote}</blockquote>
+                          <blockquote
+                            className="highlight-quote"
+                            style={colorMeta ? { borderLeftColor: colorMeta.color } : undefined}
+                          >
+                            {h.quote}
+                          </blockquote>
 
                           {editingNoteId === h.id ? (
                             <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
@@ -667,11 +1039,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           ) : null}
 
                           <div className="highlight-footer">
-                            {h.cfi && (
+                            {h.cfi ? (
                               <button type="button" className="btn sm ghost" onClick={() => onOpenOriginal(h.id)}>
                                 <IconBookOpen size={12} />回到原文
                               </button>
-                            )}
+                            ) : selectedBookHasWebLocator && onOpenHighlightInBrowser ? (
+                              <button
+                                type="button"
+                                className="btn sm ghost"
+                                onClick={() => void handleJumpHighlightToBrowser(h.id)}
+                                title="在右侧内置浏览器跳到这条划线的位置"
+                              >
+                                <IconBookOpen size={12} />
+                                <span>{locatingHighlightId === h.id ? "定位中…" : "右侧定位"}</span>
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               className="btn sm ghost"
@@ -724,7 +1106,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             </button>
                           </div>
                         </article>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </>

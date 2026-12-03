@@ -134,22 +134,62 @@ export function parseWeReadNotes(
   }
 
   if (!hasTitleHeading && preamble[0] && !fallbackTitle.trim()) bookTitle = preamble[0];
+  bookTitle = bookTitle.replace(/^《(.+)》$/, "$1").trim() || bookTitle;
   if (!bookAuthor) bookAuthor = preamble[hasTitleHeading ? 0 : 1] ?? "";
 
   let pendingThought = "";
+  let inThoughtBlock = false;
+  const flushStandaloneThought = () => {
+    if (inThoughtBlock && pendingThought.trim()) {
+      items.push({
+        bookTitle,
+        bookAuthor,
+        chapter: currentChapter || "书评与想法",
+        quote: pendingThought.trim(),
+        note: "",
+        source: "weread",
+      });
+    }
+    pendingThought = "";
+    inThoughtBlock = false;
+  };
+
   for (; i < lines.length; i++) {
     const line = (lines[i] ?? "").trim();
     if (!line) continue;
-    if (/^--\s*来自微信读书/.test(line) || /^\d{4}\/\d{2}\/\d{2}\s+发表想法/.test(line)) continue;
+    if (/^--\s*来自微信读书/.test(line) || /^\d+\s*个笔记/.test(line) || /^来自微信读书/.test(line)) continue;
 
-    if (line.startsWith("◆ ")) {
-      currentChapter = line.slice(2).trim();
-      pendingThought = "";
+    if (/^\d{4}\/\d{1,2}\/\d{1,2}\s+发表想法/.test(line)) {
+      flushStandaloneThought();
+      inThoughtBlock = true;
+      continue;
+    }
+
+    if (line.startsWith("◆")) {
+      flushStandaloneThought();
+      currentChapter = line.slice(1).trim();
       continue;
     }
     if (line.startsWith("## ") || line.startsWith("### ")) {
+      flushStandaloneThought();
       currentChapter = line.replace(/^#+\s*/, "").trim();
+      continue;
+    }
+
+    if (/^原文[:：]/.test(line)) {
+      const quote = line.replace(/^原文[:：]\s*/, "").trim();
+      if (quote) {
+        items.push({
+          bookTitle,
+          bookAuthor,
+          chapter: currentChapter,
+          quote,
+          note: pendingThought.trim(),
+          source: "weread",
+        });
+      }
       pendingThought = "";
+      inThoughtBlock = false;
       continue;
     }
 
@@ -161,19 +201,21 @@ export function parseWeReadNotes(
         bookAuthor,
         chapter: currentChapter,
         quote,
-        note: pendingThought,
+        note: pendingThought.trim(),
         source: "weread",
       });
       pendingThought = "";
+      inThoughtBlock = false;
       continue;
     }
 
-    if (line.startsWith("• ") || line.startsWith("- ") || line.startsWith("* ")) {
-      const text = line.slice(2).trim();
+    if (line.startsWith("•") || line.startsWith("- ") || line.startsWith("* ")) {
+      flushStandaloneThought();
+      const text = line.replace(/^[•\-*]\s*/, "").trim();
       if (!text) continue;
-      // If followed by `>>` quote, treat as thought; otherwise treat as highlight.
+      // If followed by `原文：` quote, treat as thought; otherwise treat as a standalone bullet highlight.
       const nextNonEmpty = lines.slice(i + 1).find((l) => l.trim().length > 0)?.trim() ?? "";
-      if (nextNonEmpty.startsWith(">>") || nextNonEmpty.startsWith("> ")) {
+      if (/^原文[:：]/.test(nextNonEmpty)) {
         pendingThought = text;
       } else {
         items.push({
@@ -188,9 +230,14 @@ export function parseWeReadNotes(
       continue;
     }
 
-    // Standalone paragraph: if next line is `>>`, treat as user's thought attached to that quote.
+    if (inThoughtBlock) {
+      pendingThought = pendingThought ? `${pendingThought}\n${line}` : line;
+      continue;
+    }
+
+    // Standalone paragraph: if next line is `>>` or `原文：`, treat as user's thought attached to that quote.
     const nextLine = lines.slice(i + 1).find((l) => l.trim().length > 0)?.trim() ?? "";
-    if (nextLine.startsWith(">>") || nextLine.startsWith("> ")) {
+    if (nextLine.startsWith(">>") || nextLine.startsWith("> ") || /^原文[:：]/.test(nextLine)) {
       pendingThought = pendingThought ? `${pendingThought}\n${line}` : line;
     } else if (items.length > 0 && /^(想法|笔记|点评)[:：]/.test(line)) {
       const thought = line.replace(/^(想法|笔记|点评)[:：]\s*/, "").trim();
@@ -198,7 +245,7 @@ export function parseWeReadNotes(
         const prev = items[items.length - 1]!;
         prev.note = prev.note ? `${prev.note}\n${thought}` : thought;
       }
-    } else if (line.length >= 8) {
+    } else if (line.length >= 4) {
       items.push({
         bookTitle,
         bookAuthor,
@@ -210,6 +257,7 @@ export function parseWeReadNotes(
     }
   }
 
+  flushStandaloneThought();
   return items;
 }
 
@@ -221,7 +269,7 @@ export function detectAndParseNotes(
   if (mode === "kindle" || (mode === "auto" && /^==========\s*$/m.test(rawText))) {
     return { format: "kindle", items: parseKindleClippings(rawText) };
   }
-  const hasWeReadMarkers = /^◆\s|^>>\s|来自微信读书/m.test(rawText);
+  const hasWeReadMarkers = /^◆|^>>|来自微信读书|^\d{4}\/\d{1,2}\/\d{1,2}\s+发表想法/m.test(rawText);
   if (mode === "weread" || hasWeReadMarkers) {
     return {
       format: "weread",

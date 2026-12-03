@@ -218,8 +218,29 @@ export const StudyBookshelf3D: React.FC<StudyBookshelf3DProps> = ({
     }
   };
 
-  // Merge local EPUBs + reading notes books into real shelf records (deduped by title).
+  // Merge local EPUBs + reading notes books into real shelf records (matching base titles so
+  // downloaded EPUBs carry over their highlightCount & BookRecord instead of hiding notes).
   const allShelfBooks = useMemo<ShelfBookRecord[]>(() => {
+    const baseKey = (raw: string) =>
+      raw
+        .replace(/[（(][^（）()]*[）)]/g, " ")
+        .replace(/[【\[][^【\]\[]*[】\]]/g, " ")
+        .replace(/[《》「」『』·\-—:：\s]+/g, "")
+        .toLowerCase();
+
+    const matchedRecordIds = new Set<string>();
+    const findMatchingRecord = (title: string): BookRecord | undefined => {
+      const exact = title.trim().toLowerCase();
+      const base = baseKey(title);
+      return books.find((b) => {
+        if (matchedRecordIds.has(b.id)) return false;
+        const bt = b.title.trim().toLowerCase();
+        if (bt === exact) return true;
+        const bb = baseKey(b.title);
+        return base.length >= 2 && bb.length >= 2 && bb === base;
+      });
+    };
+
     const items: ShelfBookRecord[] = [];
     const seen = new Set<string>();
 
@@ -228,22 +249,34 @@ export const StudyBookshelf3D: React.FC<StudyBookshelf3DProps> = ({
       const norm = title.toLowerCase();
       if (!title || seen.has(norm)) continue;
       seen.add(norm);
+      const matched = findMatchingRecord(title);
+      if (matched) matchedRecordIds.add(matched.id);
       const h = hashString(file.filePath);
       const sizeMb = (file.sizeBytes / (1024 * 1024)).toFixed(1);
       items.push({
         key: `local:${file.filePath}`,
-        title,
-        author: "本地电子书",
-        description: "已下载到本地书库的电子书，点击下方按钮可直接在点点本地阅读器中沉浸精读并划线记笔记。",
-        tag: file.format.toUpperCase(),
-        details: [file.format.toUpperCase(), `${sizeMb} MB`, "离线可读"],
+        title: matched?.title || title,
+        author: matched?.author || "本地电子书",
+        description:
+          matched?.description?.trim() ||
+          (matched && matched.highlightCount > 0
+            ? `已下载到本地书库，并关联了 ${matched.highlightCount} 条阅读划线与笔记。`
+            : "已下载到本地书库的电子书，点击下方按钮可直接在点点本地阅读器中沉浸精读并划线记笔记。"),
+        tag: matched && matched.highlightCount > 0 ? `${matched.highlightCount} 划线` : file.format.toUpperCase(),
+        details: [
+          file.format.toUpperCase(),
+          `${sizeMb} MB`,
+          ...(matched && matched.highlightCount > 0 ? [`${matched.highlightCount} 条划线`] : ["离线可读"]),
+        ],
         kind: "local",
         file,
+        ...(matched ? { book: matched } : {}),
         paletteIndex: h % SPINE_PALETTES.length,
       });
     }
 
     for (const book of books) {
+      if (matchedRecordIds.has(book.id)) continue;
       const norm = book.title.trim().toLowerCase();
       if (!norm || seen.has(norm)) continue;
       seen.add(norm);

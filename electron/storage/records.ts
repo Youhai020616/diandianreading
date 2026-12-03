@@ -4,6 +4,9 @@ import type { ReaderHighlightColor } from "./highlightColors";
 export type BookSource = "weread" | "kindle" | "local" | "zlib" | "manual";
 export type DraftKind = "review" | "card_copy" | "thread" | "script" | "note";
 export type RevisionAuthorKind = "ai" | "human";
+export type ReadingStatus = "" | "unread" | "reading" | "finished";
+export type HighlightEntryKind = "highlight" | "thought" | "review";
+export type HighlightSortOrder = "recent" | "book";
 
 export interface BookRecord {
   id: string;
@@ -17,6 +20,16 @@ export interface BookRecord {
   coverUrl: string;
   source: BookSource;
   sourceLocator: string;
+  category?: string;
+  shelfGroup?: string;
+  readingStatus?: ReadingStatus;
+  readingProgress?: number;
+  readingTimeSec?: number;
+  finishedAt?: string;
+  wereadSyncSortTime?: number;
+  wereadSyncBookmarkCount?: number;
+  wereadSyncReviewCount?: number;
+  lastSyncedAt?: string;
   createdAt: string;
   updatedAt: string;
   highlightCount: number;
@@ -24,7 +37,9 @@ export interface BookRecord {
 }
 
 export type BookPatch = Partial<Pick<BookRecord,
-  "title" | "author" | "isbn" | "publisher" | "publishedYear" | "description" | "tags" | "coverUrl"
+  | "title" | "author" | "isbn" | "publisher" | "publishedYear" | "description" | "tags" | "coverUrl"
+  | "category" | "shelfGroup" | "readingStatus" | "readingProgress" | "readingTimeSec" | "finishedAt"
+  | "wereadSyncSortTime" | "wereadSyncBookmarkCount" | "wereadSyncReviewCount" | "lastSyncedAt"
 >>;
 export type NewBook = BookPatch & { title: string; source?: BookSource; sourceLocator?: string };
 
@@ -39,11 +54,23 @@ export interface HighlightRecord {
   cfi?: string;
   isHighlighted?: boolean;
   color?: ReaderHighlightColor;
+  wereadChapterUid?: number;
+  chapterIdx?: number;
+  chapterLevel?: number;
+  rangeStart?: number;
+  colorStyle?: number;
+  markStyle?: number;
+  entryKind?: HighlightEntryKind;
+  externalId?: string;
   createdAt: string;
 }
 
 export type NewHighlight = Pick<HighlightRecord, "bookId" | "quote"> &
-  Partial<Pick<HighlightRecord, "chapter" | "note" | "source" | "createdAt">>;
+  Partial<Pick<
+    HighlightRecord,
+    | "chapter" | "note" | "source" | "createdAt" | "wereadChapterUid"
+    | "chapterIdx" | "chapterLevel" | "rangeStart" | "colorStyle" | "markStyle" | "entryKind" | "externalId"
+  >>;
 
 export interface DraftRevisionRecord {
   id: string;
@@ -75,7 +102,44 @@ export interface ObsidianExportMapping {
   vaultPath: string;
   relativePath: string;
   lastExportedSha256: string;
+  lastExportedBlockSha256?: string;
   updatedAt: string;
+}
+
+export interface WeReadShelfBookRecord {
+  bookId: string;
+  title: string;
+  author: string;
+  coverUrl: string;
+  category: string;
+  shelfGroup: string;
+  intro: string;
+  publisher: string;
+  isbn: string;
+  publishedYear: string;
+  readingStatus: ReadingStatus;
+  readingProgress: number;
+  readingTimeSec: number;
+  finishedAt: string;
+  updateTime: number;
+  bookType: number;
+  format: string;
+  syncedAt: string;
+  localBookId?: string;
+  localHighlightCount?: number;
+}
+
+export interface WeReadShelfGroupRecord {
+  name: string;
+  bookIds: string[];
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface WeReadShelfSnapshot {
+  books: WeReadShelfBookRecord[];
+  groups: WeReadShelfGroupRecord[];
+  syncedAt: string;
 }
 
 export interface RecallHighlightItem extends HighlightRecord {

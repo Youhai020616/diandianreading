@@ -7,6 +7,12 @@ export type DraftKind = "review" | "card_copy" | "thread" | "script" | "note";
 
 export type RevisionAuthorKind = "ai" | "human";
 
+export type ReadingStatus = "" | "unread" | "reading" | "finished";
+
+export type HighlightEntryKind = "highlight" | "thought" | "review";
+
+export type HighlightSortOrder = "recent" | "book";
+
 export interface RelatedHighlightItem extends HighlightRecord {
   bookTitle: string;
   bookAuthor: string;
@@ -47,6 +53,16 @@ export interface BookRecord {
   coverUrl: string;
   source: BookSource;
   sourceLocator: string;
+  category?: string;
+  shelfGroup?: string;
+  readingStatus?: ReadingStatus;
+  readingProgress?: number;
+  readingTimeSec?: number;
+  finishedAt?: string;
+  wereadSyncSortTime?: number;
+  wereadSyncBookmarkCount?: number;
+  wereadSyncReviewCount?: number;
+  lastSyncedAt?: string;
   createdAt: string;
   updatedAt: string;
   highlightCount: number;
@@ -64,6 +80,14 @@ export interface HighlightRecord {
   cfi?: string;
   isHighlighted?: boolean;
   color?: ReaderHighlightColor;
+  wereadChapterUid?: number;
+  chapterIdx?: number;
+  chapterLevel?: number;
+  rangeStart?: number;
+  colorStyle?: number;
+  markStyle?: number;
+  entryKind?: HighlightEntryKind;
+  externalId?: string;
   createdAt: string;
 }
 
@@ -125,14 +149,87 @@ export interface ObsidianVaultCandidate {
   lastOpened: number;
 }
 
+export type ObsidianFolderMode = "flat" | "shelf-group" | "category" | "author" | "book-folder";
+
+export type ObsidianTemplatePreset = "callout" | "classic" | "custom";
+
+export interface ObsidianExportConfig {
+  booksSubdir: string;
+  draftsSubdir: string;
+  folderMode: ObsidianFolderMode;
+  templatePreset: ObsidianTemplatePreset;
+  customTemplate: string;
+  includeCover: boolean;
+  includeColorStyle: boolean;
+  includeWeReadLink: boolean;
+  autoSyncAfterWeRead: boolean;
+  generateBookshelfIndex: boolean;
+  exportShelfWithoutNotes: boolean;
+  dailyNoteEnabled: boolean;
+  dailyNoteFolder: string;
+  dailyNoteDateFormat: "YYYY-MM-DD" | "YYYY/MM/YYYY-MM-DD";
+}
+
 export interface ObsidianExportOutcome {
-  status: "written" | "unchanged" | "conflict";
+  status: "written" | "merged" | "unchanged" | "conflict";
   stableId: string;
   targetRelativePath: string;
   writtenRelativePath: string;
   deepLink: string;
   message: string;
+  preservedUserEdits?: boolean;
 }
+
+export interface ObsidianBatchExportOutcome {
+  totalBooks: number;
+  writtenCount: number;
+  mergedCount: number;
+  unchangedCount: number;
+  conflictCount: number;
+  skippedEmptyCount: number;
+  errors: Array<{ bookId: string; title: string; reason: string }>;
+  dailyNotePath?: string;
+  bookshelfMdPath?: string;
+  bookshelfBasePath?: string;
+}
+
+export interface WeReadShelfBookRecord {
+  bookId: string;
+  title: string;
+  author: string;
+  coverUrl: string;
+  category: string;
+  shelfGroup: string;
+  intro: string;
+  publisher: string;
+  isbn: string;
+  publishedYear: string;
+  readingStatus: ReadingStatus;
+  readingProgress: number;
+  readingTimeSec: number;
+  finishedAt: string;
+  updateTime: number;
+  bookType: number;
+  format: string;
+  syncedAt: string;
+  localBookId?: string;
+  localHighlightCount?: number;
+}
+
+export interface WeReadShelfGroupRecord {
+  name: string;
+  bookIds: string[];
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface WeReadShelfSnapshot {
+  books: WeReadShelfBookRecord[];
+  groups: WeReadShelfGroupRecord[];
+  syncedAt: string;
+}
+
+export type WeReadSyncStatus = "new" | "updated" | "synced";
 
 export interface WeReadNotebookBook {
   bookId: string;
@@ -143,22 +240,45 @@ export interface WeReadNotebookBook {
   isbn: string;
   intro: string;
   publishedYear: string;
+  category?: string;
   noteCount: number;
   reviewCount: number;
   bookmarkCount: number;
   sortTime: number;
+  bookType?: number;
+  syncStatus?: WeReadSyncStatus;
+  localBookId?: string;
+  localHighlightCount?: number;
+}
+
+export interface WeReadSyncProgressEvent {
+  phase: "fetching" | "obsidian" | "done";
+  completed: number;
+  total: number;
+  currentTitle: string;
 }
 
 export interface WeReadSyncOutcome {
   booksSynced: number;
   importedCount: number;
   deduplicatedCount: number;
+  updatedCount?: number;
+  failedBooks?: Array<{
+    bookId: string;
+    title: string;
+    reason: string;
+  }>;
+  warnings?: string[];
+  obsidianSummary?: ObsidianBatchExportOutcome;
   details: Array<{
     bookId: string;
     localBookId: string;
     title: string;
     importedCount: number;
     deduplicatedCount: number;
+    updatedCount?: number;
+    fetchedCount?: number;
+    warning?: string;
   }>;
 }
 
