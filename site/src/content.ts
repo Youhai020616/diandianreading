@@ -11,7 +11,7 @@ import type { Lang } from "./i18n";
 import type { DesktopOS, InstallerCPU } from "./installerDevice";
 
 export const REPO = "https://github.com/Youhai020616/diandianreading";
-export const VERSION = "2.0.0-beta.4";
+export const VERSION = "2.0.0-beta.5";
 const mirrorBase = import.meta.env.VITE_CN_DOWNLOAD_BASE_URL?.trim().replace(/\/+$/, "");
 const packages = [
   { platform: "macOS", cpu: "arm64", arch: "Apple Silicon", format: "DMG", file: "mac-arm64.dmg" },
