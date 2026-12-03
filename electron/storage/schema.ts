@@ -119,6 +119,35 @@ export function applySchema(ctx: SqlContext): void {
     );
     CREATE INDEX IF NOT EXISTS idx_notebook_items_nb ON notebook_items(notebook_id, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS weread_shelf_books (
+      book_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      author TEXT NOT NULL DEFAULT '',
+      cover_url TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT '',
+      shelf_group TEXT NOT NULL DEFAULT '',
+      intro TEXT NOT NULL DEFAULT '',
+      publisher TEXT NOT NULL DEFAULT '',
+      isbn TEXT NOT NULL DEFAULT '',
+      published_year TEXT NOT NULL DEFAULT '',
+      reading_status TEXT NOT NULL DEFAULT '',
+      reading_progress INTEGER NOT NULL DEFAULT 0,
+      reading_time_sec INTEGER NOT NULL DEFAULT 0,
+      finished_at TEXT NOT NULL DEFAULT '',
+      update_time INTEGER NOT NULL DEFAULT 0,
+      book_type INTEGER NOT NULL DEFAULT 0,
+      format TEXT NOT NULL DEFAULT '',
+      synced_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_weread_shelf_group ON weread_shelf_books(shelf_group, update_time DESC);
+
+    CREATE TABLE IF NOT EXISTS weread_shelf_groups (
+      name TEXT PRIMARY KEY,
+      book_ids_json TEXT NOT NULL DEFAULT '[]',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS chat_sessions (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -193,6 +222,23 @@ export function applySchema(ctx: SqlContext): void {
   `);
 
   ctx.transaction(() => {
+    const bookColumns = ctx.db.prepare("PRAGMA table_info(books)").all();
+    const addBookColumn = (name: string, ddl: string) => {
+      if (!bookColumns.some((column) => column.name === name)) {
+        ctx.db.exec(`ALTER TABLE books ADD COLUMN ${name} ${ddl}`);
+      }
+    };
+    addBookColumn("category", "TEXT NOT NULL DEFAULT ''");
+    addBookColumn("shelf_group", "TEXT NOT NULL DEFAULT ''");
+    addBookColumn("reading_status", "TEXT NOT NULL DEFAULT ''");
+    addBookColumn("reading_progress", "INTEGER NOT NULL DEFAULT 0");
+    addBookColumn("reading_time_sec", "INTEGER NOT NULL DEFAULT 0");
+    addBookColumn("finished_at", "TEXT NOT NULL DEFAULT ''");
+    addBookColumn("weread_sync_sort_time", "INTEGER NOT NULL DEFAULT 0");
+    addBookColumn("weread_sync_bookmark_count", "INTEGER NOT NULL DEFAULT 0");
+    addBookColumn("weread_sync_review_count", "INTEGER NOT NULL DEFAULT 0");
+    addBookColumn("last_synced_at", "TEXT NOT NULL DEFAULT ''");
+
     const columns = ctx.db.prepare("PRAGMA table_info(highlights)").all();
     if (!columns.some(column => column.name === "reader_document_id")) {
       ctx.db.exec("ALTER TABLE highlights ADD COLUMN reader_document_id TEXT REFERENCES reader_documents(id)");
@@ -204,12 +250,35 @@ export function applySchema(ctx: SqlContext): void {
     if (!columns.some(column => column.name === "reader_color")) {
       ctx.db.exec("ALTER TABLE highlights ADD COLUMN reader_color TEXT");
     }
+    if (!columns.some(column => column.name === "weread_chapter_uid")) {
+      ctx.db.exec("ALTER TABLE highlights ADD COLUMN weread_chapter_uid INTEGER");
+    }
+    const addHighlightColumn = (name: string, ddl: string) => {
+      if (!columns.some((column) => column.name === name)) {
+        ctx.db.exec(`ALTER TABLE highlights ADD COLUMN ${name} ${ddl}`);
+      }
+    };
+    addHighlightColumn("chapter_idx", "INTEGER");
+    addHighlightColumn("chapter_level", "INTEGER");
+    addHighlightColumn("range_start", "INTEGER");
+    addHighlightColumn("color_style", "INTEGER");
+    addHighlightColumn("mark_style", "INTEGER");
+    addHighlightColumn("entry_kind", "TEXT NOT NULL DEFAULT 'highlight'");
+    addHighlightColumn("external_id", "TEXT NOT NULL DEFAULT ''");
+
+    const obsidianColumns = ctx.db.prepare("PRAGMA table_info(obsidian_export_map)").all();
+    if (!obsidianColumns.some((column) => column.name === "last_exported_block_sha256")) {
+      ctx.db.exec("ALTER TABLE obsidian_export_map ADD COLUMN last_exported_block_sha256 TEXT NOT NULL DEFAULT ''");
+    }
+
     const sessionColumns = ctx.db.prepare("PRAGMA table_info(chat_sessions)").all();
     if (!sessionColumns.some(column => column.name === "context_label")) {
       ctx.db.exec("ALTER TABLE chat_sessions ADD COLUMN context_label TEXT NOT NULL DEFAULT ''");
     }
     ctx.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_highlight_location
       ON highlights(reader_document_id, reader_cfi) WHERE reader_document_id IS NOT NULL`);
+    ctx.db.exec(`CREATE INDEX IF NOT EXISTS idx_highlights_external
+      ON highlights(book_id, external_id) WHERE external_id != ''`);
   });
 }
 

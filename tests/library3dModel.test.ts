@@ -107,6 +107,25 @@ describe("Sunlit 3D Indie Bookshop catalog & airy layout", () => {
     expect(filterLibrary3DBooks(books, "刘慈欣", "all").some((b) => b.title === "三体")).toBe(true);
   });
 
+  it("includes unmatched reading-note books and matches local EPUB edition filenames to their BookRecord", () => {
+    const files = [makeFile("克林索尔的最后夏天（黑塞自传式作品）(果麦经典) (赫尔曼·黑塞).epub", 242_280, 1000)];
+    const records = [
+      makeBookRecord("b_kling", "克林索尔的最后夏天（果麦经典）", 3),
+      makeBookRecord("b_weread", "你越清醒，关系越稳", 27),
+    ];
+    const books = buildLibrary3DBooks(files, records, []);
+    const kling = books.find((b) => b.file?.fileName.includes("克林索尔"));
+    expect(kling?.highlightCount).toBe(3);
+    expect(kling?.bookRecord?.id).toBe("b_kling");
+
+    const wereadOnly = books.find((b) => b.bookRecord?.id === "b_weread");
+    expect(wereadOnly?.kind).toBe("notes");
+    expect(wereadOnly?.highlightCount).toBe(27);
+    expect(filterLibrary3DBooks(books, "", "notes").map((b) => b.bookRecord?.id)).toEqual(
+      expect.arrayContaining(["b_kling", "b_weread"]),
+    );
+  });
+
   it("builds balanced multi-sheet 3D flipping guide booklets for both live books and curated classics", () => {
     const books = buildLibrary3DBooks([], [], [makeLiveBook("camus", "我身上有个不可战胜的夏天")]);
     const liveBook = books.find((b) => b.title === "我身上有个不可战胜的夏天")!;

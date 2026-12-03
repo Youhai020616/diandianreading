@@ -46,6 +46,18 @@ export const IconBookOpen: React.FC<IconProps> = ({ size = 16, className, style 
   </svg>
 );
 
+export const IconLibrary: React.FC<IconProps> = ({ size = 16, className, style }) => (
+  <svg {...baseProps(size, className, style)}>
+    <path d="M3 10h18" />
+    <path d="M3 20h18" />
+    <path d="M5 10v10" />
+    <path d="M10 10v10" />
+    <path d="M14 10v10" />
+    <path d="M19 10v10" />
+    <polygon points="12 3 2 10 22 10" />
+  </svg>
+);
+
 export const IconPenLine: React.FC<IconProps> = ({ size = 16, className }) => (
   <svg {...baseProps(size, className)}>
     <path d="M12 20h9" />

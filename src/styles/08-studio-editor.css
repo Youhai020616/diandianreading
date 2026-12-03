@@ -171,6 +171,11 @@
   padding: 6px 2px;
 }
 
+.studio-editor-textarea::placeholder {
+  color: var(--ink-muted);
+  opacity: 0.72;
+}
+
 .md-textarea {
   font-family: var(--font-editorial) !important;
   font-size: 13.8px !important;

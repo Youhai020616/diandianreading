@@ -8,8 +8,9 @@ import { isReaderHighlightColor, type ReaderHighlightColor } from "./highlightCo
 import * as chatHistory from "./chatHistory";
 import * as notebooks from "./notebooks";
 import type {
-  BookPatch, BookRecord, BookSource, DraftKind, DraftRecord, DraftRevisionRecord, HighlightRecord, NewBook, NewHighlight,
-  ObsidianExportMapping, ReadingStatsSummary, RecallHighlightItem, RelatedHighlightItem, RevisionAuthorKind,
+  BookPatch, BookRecord, BookSource, DraftKind, DraftRecord, DraftRevisionRecord, HighlightEntryKind, HighlightRecord, HighlightSortOrder, NewBook, NewHighlight,
+  ObsidianExportMapping, ReadingStatsSummary, ReadingStatus, RecallHighlightItem, RelatedHighlightItem, RevisionAuthorKind,
+  WeReadShelfBookRecord, WeReadShelfGroupRecord, WeReadShelfSnapshot,
 } from "./records";
 import { escapeFtsPhrase, extractSearchTermsFromDraft } from "./searchTerms";
 import { bookHighlightFingerprint, computeHighlightFingerprint } from "./fingerprints";
@@ -174,6 +175,25 @@ export class KnowledgeDatabase {
     return row ? this.mapBookRow(row) : null;
   }
 
+  findBookByWeReadId(wereadBookId: string, fallbackTitle?: string): BookRecord | null {
+    const cleanId = wereadBookId.trim();
+    if (cleanId) {
+      const locator = `https://weread.qq.com/web/reader/${cleanId}`;
+      const byLocator = this.db
+        .prepare("SELECT id FROM books WHERE source_locator = ? LIMIT 1")
+        .get(locator) as { id?: string } | undefined;
+      if (byLocator?.id) return this.getBook(String(byLocator.id));
+
+      const byIdentity = this.identities.find({ title: fallbackTitle ?? "", sourceLocator: locator });
+      if (byIdentity) return this.getBook(byIdentity);
+    }
+    if (fallbackTitle?.trim()) {
+      const byTitle = this.identities.find({ title: fallbackTitle.trim() });
+      if (byTitle) return this.getBook(byTitle);
+    }
+    return null;
+  }
+
   findOrCreateBook(input: NewBook): BookRecord {
     return this.transaction(() => this.findOrInsertBook(input));
   }
@@ -197,8 +217,13 @@ export class KnowledgeDatabase {
     const ts = nowIso();
     this.db
       .prepare(
-        `INSERT INTO books (id, title, author, isbn, publisher, published_year, description, tags_json, cover_url, source, source_locator, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO books (
+           id, title, author, isbn, publisher, published_year, description, tags_json, cover_url, source, source_locator,
+           category, shelf_group, reading_status, reading_progress, reading_time_sec, finished_at,
+           weread_sync_sort_time, weread_sync_bookmark_count, weread_sync_review_count, last_synced_at,
+           created_at, updated_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -212,6 +237,16 @@ export class KnowledgeDatabase {
         (input.coverUrl ?? "").trim(),
         input.source ?? "manual",
         (input.sourceLocator ?? "").trim(),
+        (input.category ?? "").trim(),
+        (input.shelfGroup ?? "").trim(),
+        input.readingStatus ?? "",
+        Math.max(0, Math.min(100, Math.round(input.readingProgress ?? 0))),
+        Math.max(0, Math.round(input.readingTimeSec ?? 0)),
+        (input.finishedAt ?? "").trim(),
+        Math.max(0, Math.round(input.wereadSyncSortTime ?? 0)),
+        Math.max(0, Math.round(input.wereadSyncBookmarkCount ?? 0)),
+        Math.max(0, Math.round(input.wereadSyncReviewCount ?? 0)),
+        (input.lastSyncedAt ?? "").trim(),
         ts,
         ts,
       );
@@ -232,7 +267,10 @@ export class KnowledgeDatabase {
     this.db
       .prepare(
         `UPDATE books
-         SET title = ?, author = ?, isbn = ?, publisher = ?, published_year = ?, description = ?, tags_json = ?, cover_url = ?, updated_at = ?
+         SET title = ?, author = ?, isbn = ?, publisher = ?, published_year = ?, description = ?, tags_json = ?, cover_url = ?,
+             category = ?, shelf_group = ?, reading_status = ?, reading_progress = ?, reading_time_sec = ?, finished_at = ?,
+             weread_sync_sort_time = ?, weread_sync_bookmark_count = ?, weread_sync_review_count = ?, last_synced_at = ?,
+             updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -244,6 +282,26 @@ export class KnowledgeDatabase {
         patch.description !== undefined ? patch.description.trim() : existing.description,
         JSON.stringify(patch.tags !== undefined ? patch.tags : existing.tags),
         patch.coverUrl !== undefined ? patch.coverUrl.trim() : existing.coverUrl,
+        patch.category !== undefined ? patch.category.trim() : (existing.category ?? ""),
+        patch.shelfGroup !== undefined ? patch.shelfGroup.trim() : (existing.shelfGroup ?? ""),
+        patch.readingStatus !== undefined ? patch.readingStatus : (existing.readingStatus ?? ""),
+        patch.readingProgress !== undefined
+          ? Math.max(0, Math.min(100, Math.round(patch.readingProgress)))
+          : (existing.readingProgress ?? 0),
+        patch.readingTimeSec !== undefined
+          ? Math.max(0, Math.round(patch.readingTimeSec))
+          : (existing.readingTimeSec ?? 0),
+        patch.finishedAt !== undefined ? patch.finishedAt.trim() : (existing.finishedAt ?? ""),
+        patch.wereadSyncSortTime !== undefined
+          ? Math.max(0, Math.round(patch.wereadSyncSortTime))
+          : (existing.wereadSyncSortTime ?? 0),
+        patch.wereadSyncBookmarkCount !== undefined
+          ? Math.max(0, Math.round(patch.wereadSyncBookmarkCount))
+          : (existing.wereadSyncBookmarkCount ?? 0),
+        patch.wereadSyncReviewCount !== undefined
+          ? Math.max(0, Math.round(patch.wereadSyncReviewCount))
+          : (existing.wereadSyncReviewCount ?? 0),
+        patch.lastSyncedAt !== undefined ? patch.lastSyncedAt.trim() : (existing.lastSyncedAt ?? ""),
         nowIso(),
         id,
       );
@@ -357,19 +415,29 @@ export class KnowledgeDatabase {
 
   // ---------- Highlights ----------
 
-  listHighlights(bookId: string, query = ""): HighlightRecord[] {
+  listHighlights(bookId: string, query = "", sort: HighlightSortOrder = "recent"): HighlightRecord[] {
     const q = query.trim();
+    const orderClause =
+      sort === "book"
+        ? `ORDER BY
+             CASE WHEN entry_kind = 'review' THEN 0 ELSE 1 END ASC,
+             CASE WHEN chapter_idx IS NULL AND weread_chapter_uid IS NULL THEN 1 ELSE 0 END ASC,
+             COALESCE(chapter_idx, weread_chapter_uid, 2147483647) ASC,
+             CASE WHEN range_start IS NULL THEN 1 ELSE 0 END ASC,
+             COALESCE(range_start, 2147483647) ASC,
+             created_at ASC`
+        : "ORDER BY created_at DESC";
     const rows = (
       q
         ? this.db
             .prepare(
               `SELECT * FROM highlights
                WHERE book_id = ? AND (quote LIKE ? OR note LIKE ? OR chapter LIKE ?)
-               ORDER BY created_at DESC`,
+               ${orderClause}`,
             )
             .all(bookId, `%${q}%`, `%${q}%`, `%${q}%`)
         : this.db
-            .prepare("SELECT * FROM highlights WHERE book_id = ? ORDER BY created_at DESC")
+            .prepare(`SELECT * FROM highlights WHERE book_id = ? ${orderClause}`)
             .all(bookId)
     ) as Array<Record<string, unknown>>;
     return rows.map((r) => this.mapHighlightRow(r));
@@ -377,8 +445,9 @@ export class KnowledgeDatabase {
 
   searchAllHighlights(query: string, limit = 30): Array<HighlightRecord & { bookTitle: string; bookAuthor: string }> {
     const q = query.trim();
-    const safeLimit = Math.max(1, Math.min(100, limit));
-    if (q && this.ftsAvailable && q.length >= 3) {
+    const safeLimit = Math.max(1, Math.min(5000, limit));
+    const terms = q ? q.split(/\s+/).filter(Boolean) : [];
+    if (q && terms.length === 1 && this.ftsAvailable && q.length >= 3) {
       try {
         const rows = this.db
           .prepare(
@@ -403,15 +472,15 @@ export class KnowledgeDatabase {
       }
     }
     const rows = (
-      q
+      terms.length > 0
         ? this.db
             .prepare(
               `SELECT h.*, b.title AS book_title, b.author AS book_author
                FROM highlights h JOIN books b ON b.id = h.book_id
-               WHERE h.quote LIKE ? OR h.note LIKE ? OR b.title LIKE ?
+               WHERE ${terms.map(() => "(h.quote LIKE ? OR h.note LIKE ? OR h.chapter LIKE ? OR b.title LIKE ?)").join(" AND ")}
                ORDER BY h.created_at DESC LIMIT ?`,
             )
-            .all(`%${q}%`, `%${q}%`, `%${q}%`, safeLimit)
+            .all(...terms.flatMap((t) => [`%${t}%`, `%${t}%`, `%${t}%`, `%${t}%`]), safeLimit)
         : this.db
             .prepare(
               `SELECT h.*, b.title AS book_title, b.author AS book_author
@@ -509,8 +578,167 @@ export class KnowledgeDatabase {
       }));
   }
 
+  getHighlightWithBook(id: string): { highlight: HighlightRecord; book: BookRecord } | null {
+    const row = this.db.prepare("SELECT * FROM highlights WHERE id = ?").get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    const book = this.getBook(String(row.book_id));
+    if (!book) return null;
+    return { highlight: this.mapHighlightRow(row), book };
+  }
+
   addHighlight(input: NewHighlight): { record: HighlightRecord; deduplicated: boolean } {
     return this.transaction(() => this.insertHighlight(input));
+  }
+
+  private safeNullableInt(value: number | undefined, min = 0): number | null {
+    return value !== undefined && Number.isSafeInteger(value) && value >= min ? value : null;
+  }
+
+  private resolveSafeFingerprint(bookId: string, quote: string, note: string, selfId: string): string {
+    const base = bookHighlightFingerprint(bookId, quote, note);
+    const conflict = this.db
+      .prepare("SELECT id FROM highlights WHERE fingerprint = ? AND id != ? LIMIT 1")
+      .get(base, selfId) as { id?: string } | undefined;
+    return conflict ? `${base}:${selfId}` : base;
+  }
+
+  private backfillHighlightMetadata(row: Record<string, unknown>, input: NewHighlight): Record<string, unknown> {
+    const id = String(row.id);
+    const nextChapter = String(row.chapter ?? "").trim() || (input.chapter ?? "").trim();
+    const nextChapterUid =
+      this.safeNullableInt(input.wereadChapterUid) ??
+      (typeof row.weread_chapter_uid === "number" ? row.weread_chapter_uid : null);
+    const nextChapterIdx =
+      this.safeNullableInt(input.chapterIdx) ??
+      (typeof row.chapter_idx === "number" ? row.chapter_idx : null);
+    const nextChapterLevel =
+      this.safeNullableInt(input.chapterLevel, 1) ??
+      (typeof row.chapter_level === "number" ? row.chapter_level : null);
+    const nextRangeStart =
+      this.safeNullableInt(input.rangeStart) ??
+      (typeof row.range_start === "number" ? row.range_start : null);
+    const nextColorStyle =
+      this.safeNullableInt(input.colorStyle) ??
+      (typeof row.color_style === "number" ? row.color_style : null);
+    const nextMarkStyle =
+      this.safeNullableInt(input.markStyle) ??
+      (typeof row.mark_style === "number" ? row.mark_style : null);
+    const nextEntryKind: HighlightEntryKind =
+      input.entryKind ??
+      (row.entry_kind === "review" || row.entry_kind === "thought" ? row.entry_kind : "highlight");
+    const nextExternalId = (input.externalId ?? "").trim() || String(row.external_id ?? "");
+
+    const changed =
+      nextChapter !== String(row.chapter ?? "") ||
+      nextChapterUid !== (row.weread_chapter_uid ?? null) ||
+      nextChapterIdx !== (row.chapter_idx ?? null) ||
+      nextChapterLevel !== (row.chapter_level ?? null) ||
+      nextRangeStart !== (row.range_start ?? null) ||
+      nextColorStyle !== (row.color_style ?? null) ||
+      nextMarkStyle !== (row.mark_style ?? null) ||
+      nextEntryKind !== String(row.entry_kind ?? "highlight") ||
+      nextExternalId !== String(row.external_id ?? "");
+
+    if (!changed) return row;
+
+    this.db
+      .prepare(
+        `UPDATE highlights
+         SET chapter = ?, weread_chapter_uid = ?, chapter_idx = ?, chapter_level = ?,
+             range_start = ?, color_style = ?, mark_style = ?, entry_kind = ?, external_id = ?
+         WHERE id = ?`,
+      )
+      .run(
+        nextChapter,
+        nextChapterUid,
+        nextChapterIdx,
+        nextChapterLevel,
+        nextRangeStart,
+        nextColorStyle,
+        nextMarkStyle,
+        nextEntryKind,
+        nextExternalId,
+        id,
+      );
+    return this.db.prepare("SELECT * FROM highlights WHERE id = ?").get(id) as Record<string, unknown>;
+  }
+
+  /**
+   * Insert a highlight, or if an identical highlight already exists (matched by native externalId
+   * or quote fingerprint), upgrade/sync its personal note and backfill chapter/position/color
+   * metadata in place instead of creating duplicate rows.
+   */
+  upsertHighlightWithNoteUpgrade(
+    input: NewHighlight,
+  ): { record: HighlightRecord; deduplicated: boolean; updated: boolean } {
+    return this.transaction(() => {
+      const quote = input.quote.trim();
+      const note = (input.note ?? "").trim();
+      const externalId = (input.externalId ?? "").trim();
+
+      // 1. Match by native externalId (e.g. WeRead bookmarkId / reviewId) so edited thoughts update in place!
+      if (externalId) {
+        const byExt = this.db
+          .prepare("SELECT * FROM highlights WHERE book_id = ? AND external_id = ? AND reader_document_id IS NULL LIMIT 1")
+          .get(input.bookId, externalId) as Record<string, unknown> | undefined;
+        if (byExt) {
+          const id = String(byExt.id);
+          const prevNote = String(byExt.note ?? "").trim();
+          const prevQuote = String(byExt.quote ?? "").trim();
+          const noteChanged = Boolean(note && note !== prevNote);
+          const quoteChanged = Boolean(quote && quote !== prevQuote);
+          if (noteChanged || quoteChanged) {
+            const nextQuote = quote || prevQuote;
+            const nextNote = note || prevNote;
+            const nextFp = this.resolveSafeFingerprint(input.bookId, nextQuote, nextNote, id);
+            this.db
+              .prepare("UPDATE highlights SET quote = ?, note = ?, fingerprint = ? WHERE id = ?")
+              .run(nextQuote, nextNote, nextFp, id);
+            this.db.prepare("UPDATE books SET updated_at = ? WHERE id = ?").run(nowIso(), input.bookId);
+            const refreshed = this.db.prepare("SELECT * FROM highlights WHERE id = ?").get(id) as Record<string, unknown>;
+            const enriched = this.backfillHighlightMetadata(refreshed, input);
+            return { record: this.mapHighlightRow(enriched), deduplicated: false, updated: true };
+          }
+          const enriched = this.backfillHighlightMetadata(byExt, input);
+          return { record: this.mapHighlightRow(enriched), deduplicated: true, updated: false };
+        }
+      }
+
+      if (quote && note) {
+        const exactFp = bookHighlightFingerprint(input.bookId, quote, note);
+        const exact = this.db
+          .prepare("SELECT * FROM highlights WHERE book_id = ? AND (fingerprint = ? OR fingerprint GLOB ?) ORDER BY fingerprint LIMIT 1")
+          .get(input.bookId, exactFp, exactFp + ":*") as Record<string, unknown> | undefined;
+        if (exact) {
+          const enriched = this.backfillHighlightMetadata(exact, input);
+          return { record: this.mapHighlightRow(enriched), deduplicated: true, updated: false };
+        }
+        const emptyFp = bookHighlightFingerprint(input.bookId, quote, "");
+        const emptyRow = this.db
+          .prepare(
+            `SELECT * FROM highlights
+             WHERE book_id = ? AND reader_document_id IS NULL
+               AND (fingerprint = ? OR fingerprint GLOB ?)
+             ORDER BY fingerprint LIMIT 1`,
+          )
+          .get(input.bookId, emptyFp, emptyFp + ":*") as Record<string, unknown> | undefined;
+        if (emptyRow) {
+          const id = String(emptyRow.id);
+          const nextFp = this.resolveSafeFingerprint(input.bookId, quote, note, id);
+          this.db
+            .prepare("UPDATE highlights SET note = ?, fingerprint = ? WHERE id = ?")
+            .run(note, nextFp, id);
+          this.db.prepare("UPDATE books SET updated_at = ? WHERE id = ?").run(nowIso(), input.bookId);
+          const updatedRow = this.db.prepare("SELECT * FROM highlights WHERE id = ?").get(id) as Record<string, unknown>;
+          const enriched = this.backfillHighlightMetadata(updatedRow, input);
+          return { record: this.mapHighlightRow(enriched), deduplicated: false, updated: true };
+        }
+      }
+      const res = this.insertHighlight(input);
+      return { ...res, updated: false };
+    });
   }
 
   private insertHighlight(input: NewHighlight, anchor?: { documentId: string; cfi: string; color: ReaderHighlightColor }): { record: HighlightRecord; deduplicated: boolean } {
@@ -527,18 +755,50 @@ export class KnowledgeDatabase {
       .prepare("SELECT * FROM highlights WHERE book_id = ? AND (fingerprint = ? OR fingerprint GLOB ?) ORDER BY fingerprint LIMIT 1")
       .get(book.id, fingerprint, fingerprint + ":*") as Record<string, unknown> | undefined;
     if (existing) {
-      return { record: this.mapHighlightRow(existing), deduplicated: true };
+      const enriched = this.backfillHighlightMetadata(existing, input);
+      return { record: this.mapHighlightRow(enriched), deduplicated: true };
     }
 
     const id = `hl_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const ts = input.createdAt ?? nowIso();
+    const wereadChapterUid = this.safeNullableInt(input.wereadChapterUid);
+    const chapterIdx = this.safeNullableInt(input.chapterIdx);
+    const chapterLevel = this.safeNullableInt(input.chapterLevel, 1);
+    const rangeStart = this.safeNullableInt(input.rangeStart);
+    const colorStyle = this.safeNullableInt(input.colorStyle);
+    const markStyle = this.safeNullableInt(input.markStyle);
+    const entryKind: HighlightEntryKind = input.entryKind ?? (note ? "thought" : "highlight");
+    const externalId = (input.externalId ?? "").trim();
     this.db
       .prepare(
-        `INSERT INTO highlights (id, book_id, chapter, quote, note, source, fingerprint, created_at, reader_document_id, reader_cfi, reader_color)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO highlights (
+           id, book_id, chapter, quote, note, source, fingerprint, created_at,
+           reader_document_id, reader_cfi, reader_color,
+           weread_chapter_uid, chapter_idx, chapter_level, range_start, color_style, mark_style, entry_kind, external_id
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, book.id, (input.chapter ?? "").trim(), quote, note, input.source ?? book.source, fingerprint, ts,
-        anchor?.documentId ?? null, anchor?.cfi ?? null, anchor?.color ?? null);
+      .run(
+        id,
+        book.id,
+        (input.chapter ?? "").trim(),
+        quote,
+        note,
+        input.source ?? book.source,
+        fingerprint,
+        ts,
+        anchor?.documentId ?? null,
+        anchor?.cfi ?? null,
+        anchor?.color ?? null,
+        wereadChapterUid,
+        chapterIdx,
+        chapterLevel,
+        rangeStart,
+        colorStyle,
+        markStyle,
+        entryKind,
+        externalId,
+      );
     this.db.prepare("UPDATE books SET updated_at = ? WHERE id = ?").run(nowIso(), book.id);
 
     const inserted = this.db.prepare("SELECT * FROM highlights WHERE id = ?").get(id) as Record<string, unknown>;
@@ -793,7 +1053,7 @@ export class KnowledgeDatabase {
     const title = input.title.trim();
     if (!title) throw new Error("草稿标题不能为空");
     const content = input.content.trim();
-    if (!content) throw new Error("草稿内容不能为空");
+    if (!content && input.authorKind === "ai") throw new Error("草稿内容不能为空");
 
     const draftId = `dr_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const revId = `rv_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -837,9 +1097,35 @@ export class KnowledgeDatabase {
     const content = input.content.trim();
     if (!content) throw new Error("修订内容不能为空");
 
+    const ts = nowIso();
+    const nextTitle = input.title !== undefined && input.title.trim() ? input.title.trim() : existing.title;
+
+    // If v1 was a freshly created blank human draft, populate v1 instead of leaving an empty ghost revision.
+    if (
+      input.authorKind === "human" &&
+      existing.latestRevisionNo === 1 &&
+      existing.latestAuthorKind === "human" &&
+      !existing.latestContent.trim()
+    ) {
+      this.db
+        .prepare(
+          `UPDATE draft_revisions
+           SET content = ?, source_highlight_ids_json = ?, prompt_summary = ?, created_at = ?
+           WHERE draft_id = ? AND revision_no = 1`,
+        )
+        .run(
+          content,
+          JSON.stringify(input.sourceHighlightIds ?? []),
+          (input.promptSummary ?? "").trim(),
+          ts,
+          input.draftId,
+        );
+      this.db.prepare("UPDATE drafts SET title = ?, updated_at = ? WHERE id = ?").run(nextTitle, ts, input.draftId);
+      return this.getDraft(input.draftId)!;
+    }
+
     const nextRevNo = existing.latestRevisionNo + 1;
     const revId = `rv_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-    const ts = nowIso();
 
     this.db
       .prepare(
@@ -857,13 +1143,158 @@ export class KnowledgeDatabase {
         ts,
       );
 
-    const nextTitle = input.title !== undefined && input.title.trim() ? input.title.trim() : existing.title;
     this.db.prepare("UPDATE drafts SET title = ?, updated_at = ? WHERE id = ?").run(nextTitle, ts, input.draftId);
     return this.getDraft(input.draftId)!;
   }
 
   deleteDraft(id: string): void {
     this.db.prepare("DELETE FROM drafts WHERE id = ?").run(id);
+  }
+
+  // ---------- WeRead Full Shelf & Groups ----------
+
+  saveWeReadShelfSnapshot(input: {
+    books: Array<Omit<WeReadShelfBookRecord, "syncedAt" | "localBookId" | "localHighlightCount">>;
+    groups: Array<Omit<WeReadShelfGroupRecord, "updatedAt">>;
+    syncedAt?: string;
+  }): WeReadShelfSnapshot {
+    const ts = input.syncedAt ?? nowIso();
+    return this.transaction(() => {
+      this.db.prepare("DELETE FROM weread_shelf_books").run();
+      this.db.prepare("DELETE FROM weread_shelf_groups").run();
+
+      const insertBook = this.db.prepare(
+        `INSERT INTO weread_shelf_books (
+           book_id, title, author, cover_url, category, shelf_group, intro, publisher, isbn, published_year,
+           reading_status, reading_progress, reading_time_sec, finished_at, update_time, book_type, format, synced_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const b of input.books) {
+        insertBook.run(
+          b.bookId,
+          b.title,
+          b.author,
+          b.coverUrl,
+          b.category,
+          b.shelfGroup,
+          b.intro,
+          b.publisher,
+          b.isbn,
+          b.publishedYear,
+          b.readingStatus,
+          Math.max(0, Math.min(100, Math.round(b.readingProgress))),
+          Math.max(0, Math.round(b.readingTimeSec)),
+          b.finishedAt,
+          Math.max(0, Math.round(b.updateTime)),
+          Math.round(b.bookType),
+          b.format,
+          ts,
+        );
+      }
+
+      const insertGroup = this.db.prepare(
+        `INSERT INTO weread_shelf_groups (name, book_ids_json, sort_order, updated_at)
+         VALUES (?, ?, ?, ?)`,
+      );
+      for (const g of input.groups) {
+        insertGroup.run(g.name, JSON.stringify(g.bookIds), g.sortOrder, ts);
+      }
+
+      // Cross-enrich existing Reading Notes books that match by WeRead ID or title!
+      for (const b of input.books) {
+        const local = this.findBookByWeReadId(b.bookId, b.title);
+        if (!local) continue;
+        const patch: BookPatch = {};
+        if (b.shelfGroup && b.shelfGroup !== local.shelfGroup) patch.shelfGroup = b.shelfGroup;
+        if (b.category && !local.category) patch.category = b.category;
+        if (b.coverUrl && !local.coverUrl) patch.coverUrl = b.coverUrl;
+        if (b.intro && !local.description) patch.description = b.intro;
+        if (b.publisher && !local.publisher) patch.publisher = b.publisher;
+        if (b.isbn && !local.isbn) patch.isbn = b.isbn;
+        if (b.publishedYear && !local.publishedYear) patch.publishedYear = b.publishedYear;
+        if (b.readingStatus && (b.readingStatus === "finished" || !local.readingStatus || local.readingStatus === "unread")) {
+          patch.readingStatus = b.readingStatus;
+        }
+        if (b.readingProgress > (local.readingProgress ?? 0)) patch.readingProgress = b.readingProgress;
+        if (b.readingTimeSec > (local.readingTimeSec ?? 0)) patch.readingTimeSec = b.readingTimeSec;
+        if (b.finishedAt && !local.finishedAt) patch.finishedAt = b.finishedAt;
+        if (Object.keys(patch).length > 0) {
+          this.updateBookRecord(local.id, patch);
+        }
+      }
+
+      this.setSetting("weread.shelf_synced_at", ts);
+      return this.getWeReadShelfSnapshot();
+    });
+  }
+
+  getWeReadShelfSnapshot(): WeReadShelfSnapshot {
+    const rawBooks = this.db
+      .prepare("SELECT * FROM weread_shelf_books ORDER BY update_time DESC, title ASC")
+      .all() as Array<Record<string, unknown>>;
+    const rawGroups = this.db
+      .prepare("SELECT * FROM weread_shelf_groups ORDER BY sort_order ASC, name ASC")
+      .all() as Array<Record<string, unknown>>;
+
+    // Index existing local books for fast O(1) cross-link lookup (by WeRead ID and normalized title).
+    const localBooks = this.listBooks("");
+    const byWeReadId = new Map<string, BookRecord>();
+    const byTitle = new Map<string, BookRecord>();
+    for (const lb of localBooks) {
+      const m = /weread\.qq\.com\/web\/reader\/([^/?#]+)/i.exec(lb.sourceLocator);
+      if (m?.[1]) byWeReadId.set(m[1], lb);
+      const tKey = lb.title.trim().toLowerCase();
+      if (tKey && !byTitle.has(tKey)) byTitle.set(tKey, lb);
+    }
+
+    const books: WeReadShelfBookRecord[] = rawBooks.map((r) => {
+      const bookId = String(r.book_id);
+      const title = String(r.title);
+      const rawStatus = String(r.reading_status ?? "");
+      const readingStatus: ReadingStatus =
+        rawStatus === "unread" || rawStatus === "reading" || rawStatus === "finished" ? rawStatus : "";
+      const local = byWeReadId.get(bookId) ?? byTitle.get(title.trim().toLowerCase());
+      return {
+        bookId,
+        title,
+        author: String(r.author ?? ""),
+        coverUrl: String(r.cover_url ?? ""),
+        category: String(r.category ?? ""),
+        shelfGroup: String(r.shelf_group ?? ""),
+        intro: String(r.intro ?? ""),
+        publisher: String(r.publisher ?? ""),
+        isbn: String(r.isbn ?? ""),
+        publishedYear: String(r.published_year ?? ""),
+        readingStatus,
+        readingProgress: Number(r.reading_progress ?? 0),
+        readingTimeSec: Number(r.reading_time_sec ?? 0),
+        finishedAt: String(r.finished_at ?? ""),
+        updateTime: Number(r.update_time ?? 0),
+        bookType: Number(r.book_type ?? 0),
+        format: String(r.format ?? ""),
+        syncedAt: String(r.synced_at ?? ""),
+        ...(local ? { localBookId: local.id, localHighlightCount: local.highlightCount } : {}),
+      };
+    });
+
+    const groups: WeReadShelfGroupRecord[] = rawGroups.map((g) => {
+      let bookIds: string[] = [];
+      try {
+        const parsed = JSON.parse(String(g.book_ids_json ?? "[]")) as unknown;
+        if (Array.isArray(parsed)) bookIds = parsed.map((v) => String(v));
+      } catch {
+        bookIds = [];
+      }
+      return {
+        name: String(g.name),
+        bookIds,
+        sortOrder: Number(g.sort_order ?? 0),
+        updatedAt: String(g.updated_at ?? ""),
+      };
+    });
+
+    const syncedAt = this.getSetting("weread.shelf_synced_at") ?? books[0]?.syncedAt ?? "";
+    return { books, groups, syncedAt };
   }
 
   // ---------- Obsidian Export Map ----------
@@ -878,6 +1309,7 @@ export class KnowledgeDatabase {
       vaultPath: String(row.vault_path),
       relativePath: String(row.relative_path),
       lastExportedSha256: String(row.last_exported_sha256),
+      lastExportedBlockSha256: String(row.last_exported_block_sha256 ?? ""),
       updatedAt: String(row.updated_at),
     };
   }
@@ -885,14 +1317,22 @@ export class KnowledgeDatabase {
   saveObsidianMapping(mapping: Omit<ObsidianExportMapping, "updatedAt">): void {
     this.db
       .prepare(
-        `INSERT INTO obsidian_export_map (stable_id, vault_path, relative_path, last_exported_sha256, updated_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO obsidian_export_map (stable_id, vault_path, relative_path, last_exported_sha256, last_exported_block_sha256, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(stable_id, vault_path) DO UPDATE SET
            relative_path = excluded.relative_path,
            last_exported_sha256 = excluded.last_exported_sha256,
+           last_exported_block_sha256 = excluded.last_exported_block_sha256,
            updated_at = excluded.updated_at`,
       )
-      .run(mapping.stableId, mapping.vaultPath, mapping.relativePath, mapping.lastExportedSha256, nowIso());
+      .run(
+        mapping.stableId,
+        mapping.vaultPath,
+        mapping.relativePath,
+        mapping.lastExportedSha256,
+        mapping.lastExportedBlockSha256 ?? "",
+        nowIso(),
+      );
   }
 
   private mapBookRow(r: Record<string, unknown>): BookRecord {
@@ -903,6 +1343,18 @@ export class KnowledgeDatabase {
     } catch {
       tags = [];
     }
+    const rawStatus = String(r.reading_status ?? "");
+    const readingStatus: ReadingStatus =
+      rawStatus === "unread" || rawStatus === "reading" || rawStatus === "finished" ? rawStatus : "";
+    const category = String(r.category ?? "");
+    const shelfGroup = String(r.shelf_group ?? "");
+    const readingProgress = Number(r.reading_progress ?? 0);
+    const readingTimeSec = Number(r.reading_time_sec ?? 0);
+    const finishedAt = String(r.finished_at ?? "");
+    const wereadSyncSortTime = Number(r.weread_sync_sort_time ?? 0);
+    const wereadSyncBookmarkCount = Number(r.weread_sync_bookmark_count ?? 0);
+    const wereadSyncReviewCount = Number(r.weread_sync_review_count ?? 0);
+    const lastSyncedAt = String(r.last_synced_at ?? "");
     return {
       id: String(r.id),
       title: String(r.title),
@@ -915,6 +1367,16 @@ export class KnowledgeDatabase {
       coverUrl: String(r.cover_url ?? ""),
       source: String(r.source ?? "manual") as BookSource,
       sourceLocator: String(r.source_locator ?? ""),
+      ...(category ? { category } : {}),
+      ...(shelfGroup ? { shelfGroup } : {}),
+      ...(readingStatus ? { readingStatus } : {}),
+      ...(readingProgress > 0 ? { readingProgress } : {}),
+      ...(readingTimeSec > 0 ? { readingTimeSec } : {}),
+      ...(finishedAt ? { finishedAt } : {}),
+      ...(wereadSyncSortTime > 0 ? { wereadSyncSortTime } : {}),
+      ...(wereadSyncBookmarkCount > 0 ? { wereadSyncBookmarkCount } : {}),
+      ...(wereadSyncReviewCount > 0 ? { wereadSyncReviewCount } : {}),
+      ...(lastSyncedAt ? { lastSyncedAt } : {}),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
       highlightCount: Number(r.highlight_count ?? 0),
@@ -923,6 +1385,12 @@ export class KnowledgeDatabase {
   }
 
   private mapHighlightRow(r: Record<string, unknown>): HighlightRecord {
+    const rawEntryKind = String(r.entry_kind ?? "");
+    const entryKind: HighlightEntryKind | undefined =
+      rawEntryKind === "review" || rawEntryKind === "thought" || rawEntryKind === "highlight"
+        ? rawEntryKind
+        : undefined;
+    const externalId = String(r.external_id ?? "");
     return {
       id: String(r.id),
       bookId: String(r.book_id),
@@ -936,6 +1404,26 @@ export class KnowledgeDatabase {
         isHighlighted: Boolean(r.reader_highlighted),
         color: isReaderHighlightColor(r.reader_color) ? r.reader_color : "yellow",
       } : {}),
+      ...(typeof r.weread_chapter_uid === "number" && Number.isSafeInteger(r.weread_chapter_uid) && r.weread_chapter_uid >= 0
+        ? { wereadChapterUid: r.weread_chapter_uid }
+        : {}),
+      ...(typeof r.chapter_idx === "number" && Number.isSafeInteger(r.chapter_idx) && r.chapter_idx >= 0
+        ? { chapterIdx: r.chapter_idx }
+        : {}),
+      ...(typeof r.chapter_level === "number" && Number.isSafeInteger(r.chapter_level) && r.chapter_level >= 1
+        ? { chapterLevel: r.chapter_level }
+        : {}),
+      ...(typeof r.range_start === "number" && Number.isSafeInteger(r.range_start) && r.range_start >= 0
+        ? { rangeStart: r.range_start }
+        : {}),
+      ...(typeof r.color_style === "number" && Number.isSafeInteger(r.color_style) && r.color_style >= 0
+        ? { colorStyle: r.color_style }
+        : {}),
+      ...(typeof r.mark_style === "number" && Number.isSafeInteger(r.mark_style) && r.mark_style >= 0
+        ? { markStyle: r.mark_style }
+        : {}),
+      ...(entryKind && entryKind !== "highlight" ? { entryKind } : {}),
+      ...(externalId ? { externalId } : {}),
       createdAt: String(r.created_at),
     };
   }

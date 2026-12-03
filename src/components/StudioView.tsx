@@ -107,6 +107,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
     if (pendingEditDraftIdRef.current === id) {
       pendingEditDraftIdRef.current = null;
       setEditorMode("edit");
+    } else if (!(full?.latestContent ?? "").trim()) {
+      setEditorMode("edit");
     } else {
       setEditorMode("preview");
     }
@@ -147,7 +149,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       title: `未命名随笔 ${new Date().toLocaleDateString("zh-CN")}`,
       kind: "review",
       authorKind: "human",
-      content: "在这里写下你的第一版真实想法…",
+      content: "",
     });
     pendingEditDraftIdRef.current = created.id;
     await loadDrafts();
@@ -459,6 +461,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           rows={15}
                           value={contentInput}
                           onChange={(e) => setContentInput(e.target.value)}
+                          placeholder="在这里写下你的第一版真实想法…"
                           style={{ minHeight: 300 }}
                         />
                       </div>
@@ -480,7 +483,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       rows={14}
                       value={contentInput}
                       onChange={(e) => setContentInput(e.target.value)}
-                      placeholder="在这里静下心打磨你的文字…"
+                      placeholder="在这里写下你的第一版真实想法…"
                       autoFocus
                     />
                   )}

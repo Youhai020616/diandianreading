@@ -3,7 +3,7 @@ import type { ReaderTranslationInput, ReaderTranslationSettingsInput } from "../
 import type { BookGuideRequest, DownloadCoverHint, ReaderAnnotationInput } from "../src/types/desktop";
 import type {
   AgentEvent, AppMenuActionEvent, AppQuickActionEvent, BrowserStateSnapshot, CarouselDeckPayload, CompanionStreamEvent, ConceptVisualPayload,
-  ConnectionsChangedEvent, DesktopBridgeApi, DockContextMenuItem, MonthlyPosterPayload, OmniboxSuggestionItem, PetQuickQuoteEvent, PetWindowState, ReadingCardPayload, StudyTvBounds, StudyTvStateSnapshot, WeReadQrEvent,
+  ConnectionsChangedEvent, DesktopBridgeApi, DockContextMenuItem, HighlightSortOrder, MonthlyPosterPayload, OmniboxSuggestionItem, PetQuickQuoteEvent, PetWindowState, ReadingCardPayload, StudyTvBounds, StudyTvStateSnapshot, WeReadQrEvent, WeReadSyncProgressEvent,
 } from "../src/types/desktop";
 
 const desktopApi = {
@@ -233,8 +233,8 @@ const desktopApi = {
     createBook: (input: Record<string, unknown>) => ipcRenderer.invoke("library:create-book", input),
     updateBook: (input: Record<string, unknown>) => ipcRenderer.invoke("library:update-book", input),
     deleteBook: (id: string) => ipcRenderer.invoke("library:delete-book", id),
-    listHighlights: (bookId: string, query?: string) =>
-      ipcRenderer.invoke("library:list-highlights", { bookId, query }),
+    listHighlights: (bookId: string, query?: string, sort?: HighlightSortOrder) =>
+      ipcRenderer.invoke("library:list-highlights", { bookId, query, sort }),
     searchHighlights: (query: string, limit?: number) =>
       ipcRenderer.invoke("library:search-highlights", { query, limit }),
     addHighlight: (input: Record<string, unknown>) => ipcRenderer.invoke("library:add-highlight", input),
@@ -250,8 +250,24 @@ const desktopApi = {
       ipcRenderer.invoke("library:apply-metadata", bookId, lookupId, index),
     getBookCover: (bookId: string) => ipcRenderer.invoke("library:get-book-cover", bookId),
     getCoverByUrl: (coverUrl: string) => ipcRenderer.invoke("library:get-cover-by-url", coverUrl),
+    getWeReadShelf: () => ipcRenderer.invoke("library:weread-get-shelf"),
+    syncWeReadShelf: () => ipcRenderer.invoke("library:weread-sync-shelf"),
+    openWeReadBookInBrowser: (wereadBookId: string) =>
+      ipcRenderer.invoke("library:open-weread-book-in-browser", wereadBookId),
     listWeReadNotebooks: () => ipcRenderer.invoke("library:weread-list-notebooks"),
-    syncWeReadBooks: (books: unknown[]) => ipcRenderer.invoke("library:weread-sync-books", books),
+    syncWeReadBooks: (books: unknown[], options?: { autoExportObsidian?: boolean }) =>
+      ipcRenderer.invoke("library:weread-sync-books", options ? { books, ...options } : books),
+    onWeReadSyncProgress: (callback: (payload: WeReadSyncProgressEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: WeReadSyncProgressEvent) => callback(payload);
+      ipcRenderer.on("library:weread-sync-progress", listener);
+      return () => {
+        ipcRenderer.removeListener("library:weread-sync-progress", listener);
+      };
+    },
+    openHighlightInBrowser: (highlightId: string) =>
+      ipcRenderer.invoke("library:open-highlight-in-browser", highlightId),
+    openBookInBrowser: (bookId: string) =>
+      ipcRenderer.invoke("library:open-book-in-browser", bookId),
     randomRecall: (excludeId?: string) => ipcRenderer.invoke("library:random-recall", excludeId),
     readingStats: (monthKey?: string) => ipcRenderer.invoke("library:reading-stats", monthKey),
     findRelatedHighlights: (text: string, limit?: number) =>
@@ -299,7 +315,12 @@ const desktopApi = {
     listVaults: () => ipcRenderer.invoke("obsidian:list-vaults"),
     setVault: (vaultPath: string) => ipcRenderer.invoke("obsidian:set-vault", vaultPath),
     pickVault: () => ipcRenderer.invoke("obsidian:pick-vault"),
+    getConfig: () => ipcRenderer.invoke("obsidian:get-config"),
+    saveConfig: (patch: Record<string, unknown>) => ipcRenderer.invoke("obsidian:save-config", patch),
     exportBook: (bookId: string) => ipcRenderer.invoke("obsidian:export-book", bookId),
+    exportAllBooks: (input?: { bookIds?: string[]; includeEmpty?: boolean }) =>
+      ipcRenderer.invoke("obsidian:export-all-books", input),
+    exportBookshelf: () => ipcRenderer.invoke("obsidian:export-bookshelf"),
     exportDraft: (draftId: string) => ipcRenderer.invoke("obsidian:export-draft", draftId),
     openDeepLink: (deepLink: string) => ipcRenderer.invoke("obsidian:open-deep-link", deepLink),
   },

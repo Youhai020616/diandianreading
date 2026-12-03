@@ -47,7 +47,7 @@ import type {
 } from "./companion";
 import type { BrowserStateSnapshot, CookieImportPreview, OmniboxSuggestionItem, PageContentSnapshot, PublicLocalBrowserProfile, ReadingSiteGroupId, ReadingSiteGroupSummary } from "./browser";
 import type { CardTemplateMeta, CarouselDeckPayload, CarouselSlide, ConceptVisualPayload, MonthlyPosterPayload, ReadingCardPayload } from "./cards";
-import type { BookMetadataSearchResult, BookRecord, BookSource, DraftKind, DraftRecord, HighlightRecord, ImportNotesResult, NotebookItemKind, NotebookRecord, ObsidianExportOutcome, ObsidianVaultCandidate, ReadingStatsSummary, RecallHighlightItem, RelatedHighlightItem, RevisionAuthorKind, WeReadNotebookBook, WeReadSyncOutcome } from "./library";
+import type { BookMetadataSearchResult, BookRecord, BookSource, DraftKind, DraftRecord, HighlightRecord, HighlightSortOrder, ImportNotesResult, NotebookItemKind, NotebookRecord, ObsidianBatchExportOutcome, ObsidianExportConfig, ObsidianExportOutcome, ObsidianVaultCandidate, ReadingStatsSummary, RecallHighlightItem, RelatedHighlightItem, RevisionAuthorKind, WeReadNotebookBook, WeReadShelfSnapshot, WeReadSyncOutcome, WeReadSyncProgressEvent } from "./library";
 import type { OpenReaderBook, ReaderAnnotation, ReaderAnnotationInput, ReaderTranslationInput, ReaderTranslationSettings, ReaderTranslationSettingsInput } from "./reader";
 import type { ConnectionsChangedEvent, ConnectionsSnapshot, DownloadCoverHint, DownloadedBookFile, LocalBookImportResult, LocalBookMetadata, PublicKindleSettings, WeReadImportResult, WeReadQrEvent, ZlibBookItem, ZlibDomainHealth, ZlibDownloadHistoryPage, ZlibStatus } from "./router";
 
@@ -262,7 +262,7 @@ export interface DesktopBridgeApi {
       coverUrl?: string;
     }): Promise<BookRecord>;
     deleteBook(id: string): Promise<{ deleted: boolean }>;
-    listHighlights(bookId: string, query?: string): Promise<HighlightRecord[]>;
+    listHighlights(bookId: string, query?: string, sort?: HighlightSortOrder): Promise<HighlightRecord[]>;
     searchHighlights(
       query: string,
       limit?: number,
@@ -299,8 +299,22 @@ export interface DesktopBridgeApi {
     applyMetadata(bookId: string, lookupId: string, index: number): Promise<{ coverUnavailable: boolean }>;
     getBookCover(bookId: string): Promise<string | null>;
     getCoverByUrl(coverUrl: string): Promise<string | null>;
+    getWeReadShelf(): Promise<WeReadShelfSnapshot>;
+    syncWeReadShelf(): Promise<WeReadShelfSnapshot>;
+    openWeReadBookInBrowser(wereadBookId: string): Promise<{ url: string }>;
     listWeReadNotebooks(): Promise<WeReadNotebookBook[]>;
-    syncWeReadBooks(books: WeReadNotebookBook[]): Promise<WeReadSyncOutcome>;
+    syncWeReadBooks(
+      books: WeReadNotebookBook[],
+      options?: { autoExportObsidian?: boolean },
+    ): Promise<WeReadSyncOutcome>;
+    onWeReadSyncProgress(callback: (payload: WeReadSyncProgressEvent) => void): () => void;
+    openHighlightInBrowser(highlightId: string): Promise<{
+      bookTitle: string;
+      mode: "note-panel" | "toc-chapter" | "find" | "book-only" | "cancelled";
+      reusedTab: boolean;
+      url: string;
+    }>;
+    openBookInBrowser(bookId: string): Promise<{ bookTitle: string; url: string }>;
     randomRecall(excludeId?: string): Promise<RecallHighlightItem | null>;
     readingStats(monthKey?: string): Promise<ReadingStatsSummary>;
     findRelatedHighlights(text: string, limit?: number): Promise<RelatedHighlightItem[]>;
@@ -402,7 +416,14 @@ export interface DesktopBridgeApi {
     listVaults(): Promise<ObsidianVaultCandidate[]>;
     setVault(vaultPath: string): Promise<{ vaultPath: string }>;
     pickVault(): Promise<{ canceled: boolean; vaultPath: string }>;
+    getConfig(): Promise<ObsidianExportConfig>;
+    saveConfig(patch: Partial<ObsidianExportConfig>): Promise<ObsidianExportConfig>;
     exportBook(bookId: string): Promise<ObsidianExportOutcome>;
+    exportAllBooks(input?: {
+      bookIds?: string[];
+      includeEmpty?: boolean;
+    }): Promise<ObsidianBatchExportOutcome>;
+    exportBookshelf(): Promise<{ mdOutcome: ObsidianExportOutcome; baseRelativePath: string }>;
     exportDraft(draftId: string): Promise<ObsidianExportOutcome>;
     openDeepLink(deepLink: string): Promise<{ opened: boolean }>;
   };

@@ -88,6 +88,43 @@ describe("KnowledgeDatabase (node:sqlite)", () => {
       db.close();
     }
   });
+
+  it("allows blank human drafts and populates v1 on first save without leaving an empty revision", () => {
+    const db = createTempDb();
+    try {
+      const blank = db.createDraft({
+        title: "未命名随笔",
+        kind: "review",
+        authorKind: "human",
+        content: "",
+      });
+      expect(blank.latestContent).toBe("");
+      expect(blank.latestRevisionNo).toBe(1);
+
+      const firstSave = db.appendDraftRevision({
+        draftId: blank.id,
+        authorKind: "human",
+        content: "第一版真正写下来的内容。",
+      });
+      expect(firstSave.latestRevisionNo).toBe(1);
+      expect(firstSave.revisions).toHaveLength(1);
+      expect(firstSave.latestContent).toBe("第一版真正写下来的内容。");
+
+      const secondSave = db.appendDraftRevision({
+        draftId: blank.id,
+        authorKind: "human",
+        content: "第二版修订内容。",
+      });
+      expect(secondSave.latestRevisionNo).toBe(2);
+      expect(secondSave.revisions).toHaveLength(2);
+
+      expect(() =>
+        db.createDraft({ title: "空 AI 草稿", kind: "review", authorKind: "ai", content: "" }),
+      ).toThrow("草稿内容不能为空");
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe("Kindle & WeRead notes importers", () => {
@@ -142,6 +179,70 @@ describe("Kindle & WeRead notes importers", () => {
       expect(r1.deduplicatedCount).toBe(0);
       expect(r2.importedCount).toBe(0);
       expect(r2.deduplicatedCount).toBe(2);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("parses real WeRead app exports with 发表想法 + 原文：, no-space ◆ chapters, and short highlights", () => {
+    const exported = [
+      "《认知觉醒》",
+      "周岭",
+      "3个笔记",
+      "",
+      "◆点评",
+      "2026/11/24 发表想法",
+      "非常扎实的一本书",
+      "",
+      "◆第一章 大脑",
+      "2026/11/25 发表想法",
+      "太对了",
+      "原文：理智脑很少有主见。",
+      "",
+      "• 知行合一",
+      ">> 不发生改变的学习都是无效学习。",
+    ].join("\n");
+
+    const detected = detectAndParseNotes(exported);
+    expect(detected.format).toBe("weread");
+    expect(detected.items).toHaveLength(4);
+    expect(detected.items[0]).toMatchObject({
+      bookTitle: "认知觉醒",
+      chapter: "点评",
+      quote: "非常扎实的一本书",
+      note: "",
+    });
+    expect(detected.items[1]).toMatchObject({
+      chapter: "第一章 大脑",
+      quote: "理智脑很少有主见。",
+      note: "太对了",
+    });
+    expect(detected.items[2]).toMatchObject({
+      chapter: "第一章 大脑",
+      quote: "知行合一",
+    });
+    expect(detected.items[3]).toMatchObject({
+      chapter: "第一章 大脑",
+      quote: "不发生改变的学习都是无效学习。",
+    });
+  });
+
+  it("supports >100 highlights and multi-word queries in searchAllHighlights", () => {
+    const db = createTempDb();
+    try {
+      const book = db.findOrCreateBook({ title: "大部头书" });
+      for (let i = 0; i < 120; i++) {
+        db.addHighlight({
+          bookId: book.id,
+          chapter: i === 50 ? "特异章节" : "普通章节",
+          quote: `这是第 ${i} 条关于系统思考的划线内容`,
+          note: i === 50 ? "关键批注词" : "",
+        });
+      }
+      expect(db.searchAllHighlights("", 300)).toHaveLength(120);
+      const multi = db.searchAllHighlights("特异章节 关键批注词", 50);
+      expect(multi).toHaveLength(1);
+      expect(multi[0]?.chapter).toBe("特异章节");
     } finally {
       db.close();
     }

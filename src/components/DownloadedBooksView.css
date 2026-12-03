@@ -1,6 +1,9 @@
 .downloaded-books-content {
   gap: 12px;
   padding: 8px 24px 24px;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  isolation: isolate;
 }
 
 .downloaded-books-list {
@@ -177,3 +180,320 @@
 .shelf-text-import-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .shelf-import-errors { color: var(--ink-secondary); font-size: 13px; }
 .shelf-import-errors summary { cursor: pointer; }
+
+/* WeRead Visual Bookshelf Grid & Folder Collage Cards */
+.weread-shelf-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.weread-shelf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.weread-shelf-select {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.weread-shelf-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.weread-shelf-stats strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.weread-folder-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+}
+
+.weread-folder-breadcrumb-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.weread-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
+  gap: 18px 16px;
+  align-items: start;
+}
+
+.weread-shelf-grid-virtual {
+  overflow-anchor: none;
+  box-sizing: border-box;
+}
+
+.weread-shelf-grid-virtual .weread-book-card {
+  height: 100%;
+  overflow: hidden;
+}
+
+.weread-folder-card,
+.weread-book-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  contain: layout style;
+}
+
+.weread-folder-card {
+  cursor: pointer;
+}
+
+.weread-folder-mosaic {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  flex-shrink: 0;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  contain: layout paint;
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+  box-sizing: border-box;
+}
+
+.weread-folder-card:hover .weread-folder-mosaic {
+  border-color: var(--accent-border);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.09);
+}
+
+.weread-folder-mosaic-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+}
+
+.weread-folder-thumb {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  contain: layout paint;
+}
+
+.weread-folder-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.weread-folder-icon-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  box-shadow: var(--shadow-sm);
+}
+
+.weread-folder-count-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+
+.weread-book-cover-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-tint);
+  box-shadow: var(--shadow-sm);
+  contain: layout paint;
+  cursor: pointer;
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+
+.weread-book-cover-btn:hover {
+  border-color: var(--accent-border);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.09);
+}
+
+.weread-book-cover-btn img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.weread-cover-img {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.weread-cover-img.is-loaded {
+  opacity: 1;
+}
+
+.weread-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  box-sizing: border-box;
+  background: var(--accent-soft);
+  color: var(--ink-secondary);
+  font-family: var(--font-editorial);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.weread-cover-fallback span {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.weread-status-pill {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+.weread-status-pill.finished {
+  background: #16a34a;
+  color: #fff;
+}
+
+.weread-status-pill.reading {
+  background: #2563eb;
+  color: #fff;
+}
+
+.weread-book-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.weread-book-title,
+.weread-book-title-btn {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.weread-book-title-btn:hover,
+.weread-folder-card:hover .weread-book-title {
+  color: var(--accent);
+}
+
+.weread-book-author {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.weread-note-link-pill {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.weread-note-link-pill:hover {
+  background: var(--accent);
+  color: #fff;
+}

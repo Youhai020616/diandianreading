@@ -389,8 +389,8 @@ function ReaderSession({
           aria-expanded={railOpen} onClick={onToggleRail}>
           <IconPanelLeft size={17} />
         </button>
-        <button type="button" className="lr-tool" aria-label="返回图书馆" title="返回图书馆" onClick={onBack}>
-          <IconArrowLeft size={17} /><span>图书馆</span>
+        <button type="button" className="lr-tool" aria-label="返回书架" title="返回书架" onClick={onBack}>
+          <IconArrowLeft size={17} /><span>书架</span>
         </button>
         <span className="lr-divider" aria-hidden="true" />
         <button type="button" className="lr-tool" aria-label="目录" title="目录" disabled={!info || !!error}

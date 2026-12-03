@@ -13,6 +13,7 @@ import {
   type ZlibAuthSessionSelection,
 } from "./zlibAuthSession";
 import { buildReadPageScript } from "./pageScripts";
+import { buildWeReadHighlightLocateScript } from "../importers/wereadUrl";
 import { recognizeCanvasPngLocally } from "./canvasOcr";
 import {
   buildSelectionToolbarScript,
@@ -272,6 +273,95 @@ export class BrowserService {
     this.applyViewVisibility();
     this.pushState();
     return this.getState();
+  }
+
+  /**
+   * Jump the right-hand built-in browser directly to a WeRead book and highlight/thought.
+   * Reuses an already-open tab for the same book without reloading so switching between
+   * highlights in the same book feels instantaneous.
+   */
+  async locateWeReadHighlight(input: {
+    encodedBookId: string;
+    targetUrl: string;
+    quote: string;
+    note?: string;
+    chapter?: string;
+  }): Promise<{
+    mode: "note-panel" | "toc-chapter" | "find" | "book-only" | "cancelled";
+    reusedTab: boolean;
+    url: string;
+  }> {
+    this.loadAccountsOnce();
+    const safeUrl = normalizeAllowedWebUrl(input.targetUrl);
+    const isSameWeReadBook = (rawUrl: string): boolean => {
+      if (!rawUrl || !input.encodedBookId) return false;
+      try {
+        const parsed = new URL(rawUrl);
+        if (!/(^|\.)weread\.qq\.com$/i.test(parsed.hostname)) return false;
+        const m = /^\/web\/reader\/([^/]+)/i.exec(parsed.pathname);
+        if (!m?.[1]) return false;
+        const seg = m[1];
+        return seg === input.encodedBookId || seg.startsWith(`${input.encodedBookId}k`);
+      } catch {
+        return false;
+      }
+    };
+
+    const currentActive = this.getActiveTab();
+    const matchingTab =
+      (currentActive && isSameWeReadBook(currentActive.view.webContents.getURL() || currentActive.url)
+        ? currentActive
+        : [...this.tabs.values()].find(
+            (t) =>
+              t.accountId === this.activeAccountId &&
+              !t.view.webContents.isDestroyed() &&
+              isSameWeReadBook(t.view.webContents.getURL() || t.url),
+          )) ?? null;
+
+    let targetTab = matchingTab;
+    let reusedTab = false;
+
+    if (matchingTab) {
+      reusedTab = true;
+      if (this.activeTabId !== matchingTab.id) {
+        this.activateTab(matchingTab.id);
+      }
+      this.visible = true;
+      this.applyViewVisibility();
+      this.pushState();
+    } else {
+      await this.openUrl(safeUrl, { newTab: false });
+      targetTab = this.getActiveTab();
+    }
+
+    if (!targetTab || targetTab.view.webContents.isDestroyed()) {
+      return { mode: "book-only", reusedTab, url: safeUrl };
+    }
+
+    const script = buildWeReadHighlightLocateScript({
+      quote: input.quote,
+      note: input.note,
+      chapter: input.chapter,
+    });
+
+    try {
+      const result = (await targetTab.view.webContents.executeJavaScript(script, true)) as
+        | { mode?: string }
+        | undefined;
+      const mode = result?.mode;
+      if (
+        mode === "note-panel" ||
+        mode === "toc-chapter" ||
+        mode === "find" ||
+        mode === "book-only" ||
+        mode === "cancelled"
+      ) {
+        return { mode, reusedTab, url: targetTab.view.webContents.getURL() || safeUrl };
+      }
+    } catch {
+      // Fall back to book-only if page navigated away mid-script.
+    }
+    return { mode: "book-only", reusedTab, url: targetTab.view.webContents.getURL() || safeUrl };
   }
 
   async navigate(action: "back" | "forward" | "reload" | "stop" | "home" | "weread"): Promise<BrowserStateSnapshot> {
@@ -646,6 +736,41 @@ export class BrowserService {
       failed,
       domains: [...touchedDomains],
     };
+  }
+
+  /**
+   * Persist refreshed session cookies (e.g. renewed `wr_skey` from `Set-Cookie`)
+   * back into the active browser partition without reloading the open tab.
+   */
+  async persistRefreshedCookies(cookies: NormalizedCookie[]): Promise<void> {
+    if (cookies.length === 0) return;
+    this.loadAccountsOnce();
+    const partition = `persist:reading-browser-${this.activeAccountId}`;
+    const ses = session.fromPartition(partition);
+    for (const c of cookies) {
+      const host = normalizeDomainKey(c.domain);
+      if (!host || !c.name) continue;
+      try {
+        const url = buildElectronCookieUrl(c);
+        const isHostCookie = !c.domain.startsWith(".") || c.name.startsWith("__Host-");
+        const isSecure = c.secure || c.name.startsWith("__Host-") || c.name.startsWith("__Secure-");
+        const safeSameSite =
+          c.sameSite === "no_restriction" && !isSecure ? undefined : c.sameSite;
+        await ses.cookies.set({
+          url,
+          name: c.name,
+          value: c.value,
+          ...(isHostCookie ? {} : { domain: `.${host}` }),
+          path: c.name.startsWith("__Host-") ? "/" : c.path || "/",
+          secure: isSecure,
+          httpOnly: c.httpOnly,
+          ...(safeSameSite ? { sameSite: safeSameSite } : {}),
+          ...(c.expirationDate ? { expirationDate: c.expirationDate } : {}),
+        });
+      } catch {
+        // Best-effort refresh persistence; ignore malformed individual attributes.
+      }
+    }
   }
 
   /**

@@ -82,7 +82,14 @@ export const EpubSurface = forwardRef<EpubSurfaceHandle, EpubSurfaceProps>(funct
         case "location": p.onRelocate(result.location); break;
         case "selection": {
           const s = result.selection;
-          p.onSelection(s && { ...s, x: rect.left + s.x, y: rect.top + s.y });
+          p.onSelection(
+            s && {
+              ...s,
+              x: rect.left + s.x,
+              y: rect.top + s.y,
+              ...(s.bottom !== undefined ? { bottom: rect.top + s.bottom } : {}),
+            },
+          );
           break;
         }
         case "footnote": p.onFootnote(result.text, { x: rect.left + result.anchor.x, y: rect.top + result.anchor.y }); break;

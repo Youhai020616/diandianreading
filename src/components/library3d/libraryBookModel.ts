@@ -150,6 +150,16 @@ export function normalizeBookTitleForMatch(raw: string): string {
     .trim();
 }
 
+function normalizeBookBaseTitle(raw: string): string {
+  const stripped = raw
+    .replace(/\.(epub|pdf|mobi|azw3|txt|cbz)$/i, "")
+    .replace(/[（(][^（）()]*[）)]/g, " ")
+    .replace(/[【\[][^【\]\[]*[】\]]/g, " ")
+    .split(/[=＝:：—\-|｜]/)[0] ?? "";
+  const norm = normalizeBookTitleForMatch(stripped);
+  return norm.length >= 2 ? norm : "";
+}
+
 export function cleanFileDisplayTitle(fileName: string): string {
   return fileName.replace(/\.(epub|pdf|mobi|azw3|txt|cbz)$/i, "").trim() || fileName;
 }
@@ -194,16 +204,34 @@ export function buildLibrary3DBooks(
   liveItems: readonly ZlibBookItem[] = [],
 ): Library3DBook[] {
   const filesByNorm = new Map<string, DownloadedBookFile>();
+  const filesByBase = new Map<string, DownloadedBookFile>();
   for (const file of downloadFiles) {
-    const norm = normalizeBookTitleForMatch(cleanFileDisplayTitle(file.fileName));
+    const display = cleanFileDisplayTitle(file.fileName);
+    const norm = normalizeBookTitleForMatch(display);
     if (norm && !filesByNorm.has(norm)) filesByNorm.set(norm, file);
+    const base = normalizeBookBaseTitle(display);
+    if (base && !filesByBase.has(base)) filesByBase.set(base, file);
   }
 
   const recordsByNorm = new Map<string, BookRecord>();
+  const recordsByBase = new Map<string, BookRecord>();
   for (const rec of bookRecords) {
     const norm = normalizeBookTitleForMatch(rec.title);
     if (norm && !recordsByNorm.has(norm)) recordsByNorm.set(norm, rec);
+    const base = normalizeBookBaseTitle(rec.title);
+    if (base && !recordsByBase.has(base)) recordsByBase.set(base, rec);
   }
+
+  const findMatchedFile = (title: string): DownloadedBookFile | undefined => {
+    const norm = normalizeBookTitleForMatch(title);
+    const base = normalizeBookBaseTitle(title);
+    return (norm ? filesByNorm.get(norm) : undefined) ?? (base ? filesByBase.get(base) : undefined);
+  };
+  const findMatchedRecord = (title: string): BookRecord | undefined => {
+    const norm = normalizeBookTitleForMatch(title);
+    const base = normalizeBookBaseTitle(title);
+    return (norm ? recordsByNorm.get(norm) : undefined) ?? (base ? recordsByBase.get(base) : undefined);
+  };
 
   const seenNorm = new Set<string>();
   const matchedFilePaths = new Set<string>();
@@ -219,8 +247,8 @@ export function buildLibrary3DBooks(
     if (!item.coverUrl || !/^https:\/\//i.test(item.coverUrl)) continue;
     seenNorm.add(norm);
 
-    const localFile = filesByNorm.get(norm);
-    const noteRec = recordsByNorm.get(norm);
+    const localFile = findMatchedFile(cleanTitle);
+    const noteRec = findMatchedRecord(cleanTitle);
     if (localFile) matchedFilePaths.add(localFile.filePath);
     if (noteRec) matchedRecordIds.add(noteRec.id);
 
@@ -278,8 +306,8 @@ export function buildLibrary3DBooks(
     if (seenNorm.has(norm)) continue;
     seenNorm.add(norm);
 
-    const localFile = filesByNorm.get(norm);
-    const noteRec = recordsByNorm.get(norm);
+    const localFile = findMatchedFile(item.title);
+    const noteRec = findMatchedRecord(item.title);
     if (localFile) matchedFilePaths.add(localFile.filePath);
     if (noteRec) matchedRecordIds.add(noteRec.id);
 
@@ -336,8 +364,7 @@ export function buildLibrary3DBooks(
 
   for (const file of remainingFiles) {
     const title = cleanFileDisplayTitle(file.fileName);
-    const norm = normalizeBookTitleForMatch(title);
-    const matched = recordsByNorm.get(norm);
+    const matched = findMatchedRecord(title);
     if (matched) matchedRecordIds.add(matched.id);
 
     const id = `local:${file.filePath}`;
@@ -376,6 +403,54 @@ export function buildLibrary3DBooks(
       thickness,
       paletteIndex: seed % HARDCOVER_PALETTES.length,
       modifiedAt: file.modifiedAt,
+    });
+  }
+
+  // 4. User's remaining reading-note books (WeRead / Kindle / manual notes without a local EPUB yet)
+  const remainingRecords = [...bookRecords]
+    .filter((rec) => !matchedRecordIds.has(rec.id))
+    .sort((a, b) => b.highlightCount - a.highlightCount || b.updatedAt.localeCompare(a.updatedAt));
+
+  for (const rec of remainingRecords) {
+    const norm = normalizeBookTitleForMatch(rec.title);
+    if (!norm || seenNorm.has(norm)) continue;
+    seenNorm.add(norm);
+
+    const id = `notes:${rec.id}`;
+    const seed = hashBookKey(id);
+    const pal = HARDCOVER_PALETTES[seed % HARDCOVER_PALETTES.length]!;
+    const height = Number((0.230 + ((seed % 17) / 16) * 0.04).toFixed(4));
+    const width = Number((height * (0.67 + (((seed >> 4) % 7) / 6) * 0.06)).toFixed(4));
+    const thickness = computePhysicalThickness(0, rec.highlightCount, seed);
+    const parsedTime = Date.parse(rec.updatedAt);
+
+    result.push({
+      id,
+      title: rec.title,
+      author: rec.author || "",
+      department: "personal",
+      description: rec.description || "",
+      publisher: rec.publisher || (rec.source === "weread" ? "微信读书笔记" : "阅读笔记"),
+      publishedYear: rec.publishedYear || "",
+      format: rec.source === "weread" ? "微信读书" : rec.source === "kindle" ? "Kindle" : "阅读笔记",
+      sizeBytes: 0,
+      pages: 220,
+      highlightCount: rec.highlightCount,
+      draftCount: rec.draftCount,
+      kind: "notes",
+      canOpenInline: false,
+      remoteCoverUrl: /^https:\/\//i.test(rec.coverUrl) ? rec.coverUrl : undefined,
+      bookRecord: rec,
+      artStyle: LIVE_ARCHETYPES[seed % LIVE_ARCHETYPES.length]!,
+      primaryColor: pal.cover,
+      secondaryColor: pal.secondary,
+      accentColor: pal.accent,
+      inkColor: pal.ink,
+      width,
+      height,
+      thickness,
+      paletteIndex: seed % HARDCOVER_PALETTES.length,
+      modifiedAt: Number.isFinite(parsedTime) ? parsedTime : 0,
     });
   }
 
