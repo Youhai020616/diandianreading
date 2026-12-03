@@ -15,6 +15,7 @@ import { type ParsedCookieBundle } from "./browser/cookieCodec";
 import { CardBakerService } from "./cards/cardBaker";
 import { availableObsidianVault, resolveObsidianVaultRoot } from "./export/obsidianVaults";
 import { StudyMusicService } from "./music/studyMusicService";
+import { StudyFlashService } from "./flash/studyFlashService";
 import { VinylWindowController } from "./music/vinylWindow";
 import { StudyTvService } from "./tv/studyTvService";
 import { PetWindowController } from "./pet/petWindow";
@@ -28,7 +29,10 @@ import { ModelSettingsStore } from "./security/secretStore";
 import { ReaderTranslationSettingsStore } from "./security/readerTranslationSettings";
 import { TrustedIpcRegistry } from "./security/trustedIpc";
 import { BookCoverCache } from "./storage/bookCoverCache";
+import { BookGuideService } from "./library/bookGuideService";
+import { CompanionStore } from "./storage/companionStore";
 import { KnowledgeDatabase } from "./storage/database";
+import { CompanionService } from "./companion/companionService";
 import { TwinStore } from "./twin/twinStore";
 
 export interface MainProcessState {
@@ -47,14 +51,18 @@ export interface MainProcessState {
   readerTranslations: ReaderTranslationService;
   readerTranslationSettings: ReaderTranslationSettingsStore;
   bookCovers: BookCoverCache;
+  bookGuideService: BookGuideService | null;
   downloadedCovers: DownloadedBookCovers;
   twinStore: TwinStore | null;
   cardBaker: CardBakerService | null;
   zlibService: ZlibCliService | null;
   petController: PetWindowController | null;
   studyMusicService: StudyMusicService | null;
+  studyFlashService: StudyFlashService | null;
   vinylWindowController: VinylWindowController | null;
   studyTvService: StudyTvService | null;
+  companionStore: CompanionStore | null;
+  companionService: CompanionService | null;
   pendingMenuAction: AppMenuAction | null;
 }
 
@@ -74,14 +82,18 @@ export const state: MainProcessState = {
   readerTranslations: undefined as unknown as ReaderTranslationService,
   readerTranslationSettings: undefined as unknown as ReaderTranslationSettingsStore,
   bookCovers: undefined as unknown as BookCoverCache,
+  bookGuideService: null,
   downloadedCovers: undefined as unknown as DownloadedBookCovers,
   twinStore: null,
   cardBaker: null,
   zlibService: null,
   petController: null,
   studyMusicService: null,
+  studyFlashService: null,
   vinylWindowController: null,
   studyTvService: null,
+  companionStore: null,
+  companionService: null,
   pendingMenuAction: null,
 };
 

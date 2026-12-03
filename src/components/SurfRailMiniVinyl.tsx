@@ -114,7 +114,7 @@ export const SurfRailMiniVinyl: React.FC<SurfRailMiniVinylProps> = ({ inStudyRoo
       >
         <span className={`surf-vinyl-mini-disc ${isPlaying ? "is-spinning" : ""}`}>
           {currentTrack?.coverUrl ? (
-            <img src={currentTrack.coverUrl} alt="" className="surf-vinyl-mini-cover" draggable={false} />
+            <img src={currentTrack.coverUrl} alt="" className="surf-vinyl-mini-cover" referrerPolicy="no-referrer" draggable={false} />
           ) : (
             <span className="surf-vinyl-mini-core" />
           )}

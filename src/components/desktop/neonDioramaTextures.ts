@@ -339,7 +339,7 @@ export function createVinylLaptopScreenCanvas(
   const w = 1024;
   const h = 640;
   const [canvas, ctx] = makeCanvas(w, h);
-  const texture = finalizeTexture(canvas, false);
+  const texture = finalizeTexture(canvas, true);
 
   const paint = (state: VinylLaptopScreenState) => {
     const title = state.title?.trim() || "点点书房 · 黑胶音乐台";
@@ -549,8 +549,8 @@ export function createMonitorScreenTexture(
       ctx.fill();
     });
 
-    // Bottom authentic Windows 10 dark taskbar
-    ctx.fillStyle = "rgba(16, 16, 18, 0.96)";
+    // Bottom authentic Windows 10 Acrylic dark taskbar
+    ctx.fillStyle = "rgba(14, 17, 23, 0.86)";
     ctx.fillRect(0, 530, 1024, 46);
     ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
     ctx.fillRect(0, 530, 1024, 1);
@@ -562,19 +562,30 @@ export function createMonitorScreenTexture(
     ctx.fillRect(16, 553, 8, 8);
     ctx.fillRect(26, 553, 8, 8);
 
-    // Authentic light/dark Win10 taskbar search box
-    ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
-    ctx.fillRect(50, 534, 210, 38);
-    ctx.fillStyle = "#475569";
-    ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.fillText("在这里输入你要搜索的内容", 68, 558);
+    // Sleek dark Fluent taskbar search pill (matches interactive MonitorWinDesktop)
+    ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.beginPath();
+    ctx.roundRect(50, 539, 206, 28, 14);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "rgba(203, 213, 225, 0.72)";
+    ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("搜索应用、文件或书籍…", 68, 557);
+
+    // Task View glyph silhouette
+    ctx.strokeStyle = "rgba(226, 232, 240, 0.8)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(272, 545, 11, 10);
+    ctx.strokeRect(278, 549, 10, 9);
 
     // Pinned Fluent icon dots
-    const pinned = ["#f59e0b", "#0ea5e9", "#818cf8", "#e2e8f0", "#38bdf8", "#94a3b8"];
+    const pinned = ["#f59e0b", "#0ea5e9", "#818cf8", "#38bdf8", "#ef4444", "#94a3b8"];
     pinned.forEach((color, i) => {
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.roundRect(284 + i * 42, 542, 22, 22, 4);
+      ctx.roundRect(308 + i * 42, 542, 22, 22, 4);
       ctx.fill();
     });
 
@@ -651,7 +662,7 @@ export function createLaptopPlayerTexture(
     ctx.fillText(`0${idx + 1}    ${name}`, 72, ry + 27);
   });
 
-  return finalizeTexture(canvas);
+  return finalizeTexture(canvas, true);
 }
 
 export interface SmartTvScreenState {

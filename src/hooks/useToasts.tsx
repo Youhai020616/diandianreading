@@ -17,11 +17,23 @@ const OBSIDIAN_VAULT_MISSING_RE = /请先在「连接与偏好 → Obsidian 联�
 export function useToasts(openObsidianSettings: () => void) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const nextId = useRef(1);
+  const lastToastRef = useRef<{ key: string; at: number } | null>(null);
   const openSettings = useRef(openObsidianSettings);
   openSettings.current = openObsidianSettings;
 
   const notify = useCallback((message: string, tone: ToastTone = "info") => {
     const cleanMsg = tone === "error" ? formatUserError(message, message) : message;
+    const now = Date.now();
+    const dedupeKey = `${tone}:${cleanMsg}`;
+    if (
+      lastToastRef.current &&
+      lastToastRef.current.key === dedupeKey &&
+      now - lastToastRef.current.at < 600
+    ) {
+      return;
+    }
+    lastToastRef.current = { key: dedupeKey, at: now };
+
     const id = nextId.current++;
     const dismiss = () => setToasts((prev) => prev.filter((t) => t.id !== id));
     const action = OBSIDIAN_VAULT_MISSING_RE.test(cleanMsg)
@@ -33,7 +45,10 @@ export function useToasts(openObsidianSettings: () => void) {
           },
         }
       : undefined;
-    setToasts((prev) => [...prev.slice(-3), { id, message: cleanMsg, tone, ...(action ? { action } : {}) }]);
+    setToasts((prev) => {
+      const deduped = prev.filter((t) => !(t.message === cleanMsg && t.tone === tone));
+      return [...deduped.slice(-3), { id, message: cleanMsg, tone, ...(action ? { action } : {}) }];
+    });
     setTimeout(dismiss, action ? 9000 : tone === "error" ? 5200 : 3600);
   }, []);
 

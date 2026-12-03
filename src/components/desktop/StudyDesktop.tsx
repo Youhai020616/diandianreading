@@ -71,6 +71,8 @@ interface StudyDesktopProps {
   onOpenWebUrl(url: string): void;
   onAskNotebook(notebook: NotebookRecord): void;
   onOpenDiscover(): void;
+  onOpenLibrary?: () => void;
+  onLibraryPortalTransition?: (phase: "idle" | "walking" | "opening" | "entering") => void;
   onOpenBrowser(): void;
   onOpenDrafts(): void;
   onOpenNotes(): void;

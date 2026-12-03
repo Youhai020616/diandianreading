@@ -140,6 +140,56 @@ export function applySchema(ctx: SqlContext): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, seq ASC);
+
+    -- Isolated 3D Study Room Living Companion Agent & Generative Arcade tables
+    -- Completely separate from chat_sessions / chat_messages (outside reading AI)
+    CREATE TABLE IF NOT EXISTS companion_messages (
+      id TEXT PRIMARY KEY,
+      avatar_id TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+      content TEXT NOT NULL,
+      actions_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_companion_messages_avatar ON companion_messages(avatar_id, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS companion_memories (
+      id TEXT PRIMARY KEY,
+      avatar_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('preference', 'shared_moment', 'game_rivalry', 'note')),
+      fact TEXT NOT NULL,
+      salience INTEGER NOT NULL DEFAULT 5,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_companion_memories_avatar ON companion_memories(avatar_id, salience DESC, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS companion_arcade_apps (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL CHECK (category IN ('game', 'scene', 'tool')),
+      mount_target TEXT NOT NULL DEFAULT 'monitor' CHECK (mount_target IN ('monitor', 'tabletop')),
+      html_code TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      created_by_avatar TEXT NOT NULL,
+      play_count INTEGER NOT NULL DEFAULT 0,
+      pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_companion_arcade_updated ON companion_arcade_apps(pinned DESC, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS companion_game_stats (
+      game_type TEXT NOT NULL CHECK (game_type IN ('gomoku', 'xiangqi', 'chess')),
+      avatar_id TEXT NOT NULL,
+      user_wins INTEGER NOT NULL DEFAULT 0,
+      companion_wins INTEGER NOT NULL DEFAULT 0,
+      draws INTEGER NOT NULL DEFAULT 0,
+      last_played_at TEXT NOT NULL,
+      PRIMARY KEY (game_type, avatar_id)
+    );
   `);
 
   ctx.transaction(() => {

@@ -147,6 +147,49 @@ export class BookFoleyAudio {
     src.start(now, Math.random() * 0.18, 0.26);
   }
 
+  /** Cozy, whisper-soft leather-on-oak-floor footstep synchronized to avatar heel strikes. */
+  public playFootstep(intensity = 0.55): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const level = Math.max(0.2, Math.min(1, intensity));
+    const jitter = 0.92 + Math.random() * 0.16;
+
+    // Soft hollow oak floor resonance thud
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(112 * jitter, now);
+    osc.frequency.exponentialRampToValueAtTime(52 * jitter, now + 0.065);
+
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.0001, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.032 * level, now + 0.009);
+    oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.08);
+
+    // Subtle soft shoe-sole contact tap
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "bandpass";
+    lp.frequency.setValueAtTime(520 * jitter, now);
+    lp.Q.value = 1.4;
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, now);
+    nGain.gain.exponentialRampToValueAtTime(0.018 * level, now + 0.008);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+
+    src.connect(lp);
+    lp.connect(nGain);
+    nGain.connect(ctx.destination);
+    src.start(now, Math.random() * 0.35, 0.065);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close().catch(() => undefined);

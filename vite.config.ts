@@ -6,7 +6,7 @@ const CSP_META =
   "default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; "
   + "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
   + "img-src 'self' data: blob: https:; media-src 'self' data: blob: https: study-audio:; font-src 'self' data:; "
-  + "connect-src 'self' data: blob:; frame-src 'self'";
+  + "connect-src 'self' data: blob:; frame-src 'self' study-arcade: study-flash:";
 
 function injectCspMeta(): PluginOption {
   return {

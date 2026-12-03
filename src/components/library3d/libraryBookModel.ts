@@ -179,23 +179,7 @@ function buildGeneratedSamplePages(book: {
   samplePages?: ReadonlyArray<{ heading?: string; paragraphs: readonly string[] }>;
 }): ReadonlyArray<{ heading?: string; paragraphs: readonly string[] }> {
   if (book.samplePages && book.samplePages.length > 0) return book.samplePages;
-  return [
-    {
-      heading: `导读 · 《${book.title}》`,
-      paragraphs: [
-        book.blurb || `《${book.title}》收录于点点 3D 书店馆藏。`,
-        `作者：${book.author || "精选作者"}${book.publisher ? `　｜　出版：${book.publisher}` : ""}${book.year ? `（${book.year}）` : ""}`,
-        "点右上角「下载并阅读」或「搜书下载全本」，即可将完整 EPUB 收进你的本地书房，享受沉浸式双页排版、划线批注与 AI 共读。",
-      ],
-    },
-    {
-      heading: "共读切入提示",
-      paragraphs: [
-        `在翻开《${book.title}》前，可以顺手点「问点点」，让 AI 为你整理全书结构脉络、关键观点与值得思考的阅读问题。`,
-        "也可以点「★ 加入书单」先留存在右上角书单抽屉里，逛完整间书店后慢慢挑选。",
-      ],
-    },
-  ];
+  return [];
 }
 
 /**

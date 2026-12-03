@@ -2,6 +2,9 @@
 import type { AgentEvent, AppInfo, AvailableModelsResult, ChatSessionDetail, ChatSessionSummary, PublicModelSettings, SafetyMode, StyleDistillSuggestion, TwinProfileState } from "./agent";
 import type { AppMenuActionEvent, AppQuickActionEvent, DockContextMenuItem, DockContextMenuRequest, LocalWeatherSnapshot, PetQuickQuoteEvent, PetWindowMode, PetWindowState } from "./app";
 import type {
+  BilibiliPlaylistDetail,
+  BilibiliPlaylistSummary,
+  BilibiliTrackSummary,
   FloatingVinylAction,
   FloatingVinylStatePayload,
   NeteaseAccountProfile,
@@ -9,12 +12,39 @@ import type {
   NeteasePlaylistSummary,
   NeteaseQrPollStatus,
   NeteaseQrStartResult,
+  NeteaseRecommendResult,
   NeteaseTrackSummary,
   PublicLocalAudioTrack,
+  SpotifyDesktopControlAction,
+  SpotifyDesktopPlaybackState,
+  SpotifyDesktopStatus,
+  SpotifyPlaylistDetail,
+  SpotifyPlaylistSummary,
   StudyMusicLibrarySnapshot,
   SyncedLyricLine,
 } from "./music";
 import type { StudyTvBounds, StudyTvChannel, StudyTvStateSnapshot } from "./tv";
+import type {
+  FlashArchiveSearchItem,
+  FlashCuratedCatalogItem,
+  FlashDownloadProgressEvent,
+  FlashGameRecord,
+} from "./flash";
+import type {
+  CompanionArcadeAppRecord,
+  CompanionArcadeCategory,
+  CompanionArcadeMount,
+  CompanionBoardGameType,
+  CompanionGameStatsRecord,
+  CompanionHistorySnapshot,
+  CompanionMemoryKind,
+  CompanionMemoryRecord,
+  CompanionModelOverride,
+  CompanionModelOverrideInput,
+  CompanionRepairArcadeInput,
+  CompanionSendInput,
+  CompanionStreamEvent,
+} from "./companion";
 import type { BrowserStateSnapshot, CookieImportPreview, OmniboxSuggestionItem, PageContentSnapshot, PublicLocalBrowserProfile, ReadingSiteGroupId, ReadingSiteGroupSummary } from "./browser";
 import type { CardTemplateMeta, CarouselDeckPayload, CarouselSlide, ConceptVisualPayload, MonthlyPosterPayload, ReadingCardPayload } from "./cards";
 import type { BookMetadataSearchResult, BookRecord, BookSource, DraftKind, DraftRecord, HighlightRecord, ImportNotesResult, NotebookItemKind, NotebookRecord, ObsidianExportOutcome, ObsidianVaultCandidate, ReadingStatsSummary, RecallHighlightItem, RelatedHighlightItem, RevisionAuthorKind, WeReadNotebookBook, WeReadSyncOutcome } from "./library";
@@ -274,6 +304,7 @@ export interface DesktopBridgeApi {
     randomRecall(excludeId?: string): Promise<RecallHighlightItem | null>;
     readingStats(monthKey?: string): Promise<ReadingStatsSummary>;
     findRelatedHighlights(text: string, limit?: number): Promise<RelatedHighlightItem[]>;
+    getBookGuide(input: BookGuideRequest): Promise<BookGuideContent>;
   };
   notebooks: {
     list(): Promise<NotebookRecord[]>;
@@ -491,9 +522,36 @@ export interface DesktopBridgeApi {
       pin?: boolean;
     }): Promise<NeteasePlaylistDetail>;
     removePinnedNeteasePlaylist(playlistId: string): Promise<{ playlists: NeteasePlaylistSummary[] }>;
+    getNeteaseRecommendedSongs(): Promise<NeteaseRecommendResult>;
     searchNeteaseSongs(query: string): Promise<NeteaseTrackSummary[]>;
     getNeteaseSongUrl(songId: number): Promise<{ url: string | null; isTrial: boolean; br?: number }>;
     getNeteaseSongLyric(songId: number): Promise<{ lines: SyncedLyricLine[]; rawLrc: string }>;
+    resolveBilibiliInput(input: {
+      queryOrUrl: string;
+      pin?: boolean;
+    }): Promise<BilibiliPlaylistDetail>;
+    searchBilibili(query: string): Promise<BilibiliTrackSummary[]>;
+    removePinnedBilibiliPlaylist(playlistId: string): Promise<{ playlists: BilibiliPlaylistSummary[] }>;
+    getBilibiliAudioUrl(input: {
+      bvid: string;
+      cid?: number;
+    }): Promise<{ url: string; cid: number; qualityId: number }>;
+    getSpotifyPlaylistDetail(input: {
+      idOrUrl: string;
+      pin?: boolean;
+    }): Promise<SpotifyPlaylistDetail>;
+    removePinnedSpotifyPlaylist(playlistId: string): Promise<{ playlists: SpotifyPlaylistSummary[] }>;
+    getSpotifyDesktopStatus(): Promise<SpotifyDesktopStatus>;
+    getSpotifyDesktopState(): Promise<SpotifyDesktopPlaybackState>;
+    playSpotifyDesktopTrack(input: {
+      trackUri: string;
+      contextUri?: string;
+    }): Promise<SpotifyDesktopPlaybackState>;
+    controlSpotifyDesktop(input: {
+      action: SpotifyDesktopControlAction;
+      value?: number;
+    }): Promise<SpotifyDesktopPlaybackState>;
+    openSpotifyExternal(uriOrUrl: string): Promise<{ opened: boolean }>;
     syncFloatingState(payload: FloatingVinylStatePayload): Promise<{ visible: boolean }>;
     getFloatingState(): Promise<FloatingVinylStatePayload | null>;
     sendFloatingAction(action: FloatingVinylAction): Promise<{ ok: boolean }>;
@@ -502,6 +560,36 @@ export interface DesktopBridgeApi {
     floatingDragEnd(): void;
     onFloatingState(callback: (payload: FloatingVinylStatePayload) => void): () => void;
     onFloatingAction(callback: (action: FloatingVinylAction) => void): () => void;
+  };
+  flash: {
+    listGames(): Promise<FlashGameRecord[]>;
+    getCuratedCatalog(): Promise<FlashCuratedCatalogItem[]>;
+    searchArchiveGames(query: string): Promise<FlashArchiveSearchItem[]>;
+    installArchiveGame(input: {
+      identifier: string;
+      title?: string;
+    }): Promise<{ game: FlashGameRecord; games: FlashGameRecord[] }>;
+    importLocal(mode: "files" | "directory"): Promise<{
+      canceled: boolean;
+      addedCount: number;
+      firstAddedId: string | null;
+      games: FlashGameRecord[];
+    }>;
+    importDroppedBuffer(input: {
+      fileName: string;
+      bytes: Uint8Array;
+    }): Promise<{ game: FlashGameRecord; games: FlashGameRecord[] }>;
+    addRemoteUrl(input: {
+      url: string;
+      title?: string;
+      progressKey?: string;
+    }): Promise<{ game: FlashGameRecord; games: FlashGameRecord[] }>;
+    cancelDownload(): Promise<{ canceled: boolean }>;
+    togglePin(gameId: string): Promise<{ games: FlashGameRecord[] }>;
+    renameGame(input: { gameId: string; title: string }): Promise<{ games: FlashGameRecord[] }>;
+    markPlayed(gameId: string): Promise<{ games: FlashGameRecord[] }>;
+    removeGame(gameId: string): Promise<{ games: FlashGameRecord[] }>;
+    onDownloadProgress(callback: (event: FlashDownloadProgressEvent) => void): () => void;
   };
   tv: {
     getState(): Promise<StudyTvStateSnapshot>;
@@ -514,5 +602,43 @@ export interface DesktopBridgeApi {
     addChannel(input: { name?: string; url: string; subtitle?: string }): Promise<StudyTvStateSnapshot>;
     removeChannel(id: string): Promise<StudyTvStateSnapshot>;
     onStateChanged(callback: (snapshot: StudyTvStateSnapshot) => void): () => void;
+  };
+  companion: {
+    getHistory(avatarId: string): Promise<CompanionHistorySnapshot>;
+    send(input: CompanionSendInput): Promise<{ turnId: string }>;
+    abort(): Promise<{ ok: boolean }>;
+    clearHistory(avatarId: string): Promise<{ ok: boolean }>;
+    listMemories(avatarId: string): Promise<CompanionMemoryRecord[]>;
+    addMemory(input: {
+      avatarId: string;
+      kind: CompanionMemoryKind;
+      fact: string;
+      salience?: number;
+    }): Promise<CompanionMemoryRecord>;
+    deleteMemory(id: string): Promise<{ deleted: boolean }>;
+    listArcadeApps(): Promise<CompanionArcadeAppRecord[]>;
+    getArcadeApp(id: string): Promise<CompanionArcadeAppRecord | null>;
+    saveArcadeApp(input: {
+      id?: string;
+      title: string;
+      description?: string;
+      category?: CompanionArcadeCategory;
+      mountTarget?: CompanionArcadeMount;
+      htmlCode: string;
+      createdByAvatar: string;
+    }): Promise<CompanionArcadeAppRecord>;
+    deleteArcadeApp(id: string): Promise<{ deleted: boolean }>;
+    toggleArcadePin(input: { id: string; pinned?: boolean }): Promise<CompanionArcadeAppRecord | null>;
+    markArcadePlayed(id: string): Promise<CompanionArcadeAppRecord | null>;
+    repairArcadeApp(input: CompanionRepairArcadeInput): Promise<CompanionArcadeAppRecord>;
+    listGameStats(avatarId: string): Promise<CompanionGameStatsRecord[]>;
+    recordGameResult(input: {
+      gameType: CompanionBoardGameType;
+      avatarId: string;
+      winner: "user" | "companion" | "draw";
+    }): Promise<CompanionGameStatsRecord>;
+    getModelOverride(): Promise<CompanionModelOverride>;
+    saveModelOverride(input: CompanionModelOverrideInput): Promise<CompanionModelOverride>;
+    onEvent(callback: (event: CompanionStreamEvent) => void): () => void;
   };
 }

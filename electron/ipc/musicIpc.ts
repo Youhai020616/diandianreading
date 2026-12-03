@@ -1,5 +1,9 @@
 import { dialog } from "electron";
-import type { FloatingVinylAction, FloatingVinylStatePayload } from "../../src/types/desktop/music";
+import type {
+  FloatingVinylAction,
+  FloatingVinylStatePayload,
+  SpotifyDesktopControlAction,
+} from "../../src/types/desktop/music";
 import { ipc, state } from "../appState";
 
 function requireMusicService() {
@@ -88,6 +92,10 @@ export function registerMusicIpc(): void {
     return { playlists: requireMusicService().removePinnedNeteasePlaylist(String(playlistId ?? "")) };
   });
 
+  ipc.handle("music:netease-recommend", async () => {
+    return requireMusicService().getNeteaseRecommendedSongs();
+  });
+
   ipc.handle("music:netease-search", async (_win, query: string) => {
     return requireMusicService().searchNeteaseSongs(String(query ?? ""));
   });
@@ -98,6 +106,78 @@ export function registerMusicIpc(): void {
 
   ipc.handle("music:netease-song-lyric", async (_win, songId: number) => {
     return requireMusicService().getNeteaseSongLyric(Number(songId));
+  });
+
+  ipc.handle(
+    "music:bili-resolve",
+    async (_win, input: { queryOrUrl: string; pin?: boolean }) => {
+      return requireMusicService().resolveBilibiliInput(String(input?.queryOrUrl ?? ""), {
+        pin: input?.pin === true,
+      });
+    },
+  );
+
+  ipc.handle("music:bili-search", async (_win, query: string) => {
+    return requireMusicService().searchBilibili(String(query ?? ""));
+  });
+
+  ipc.handle("music:bili-remove-pinned", (_win, playlistId: string) => {
+    return { playlists: requireMusicService().removePinnedBilibiliPlaylist(String(playlistId ?? "")) };
+  });
+
+  ipc.handle(
+    "music:bili-audio-url",
+    async (_win, input: { bvid: string; cid?: number }) => {
+      return requireMusicService().getBilibiliAudioUrl(
+        String(input?.bvid ?? ""),
+        typeof input?.cid === "number" ? input.cid : undefined,
+      );
+    },
+  );
+
+  ipc.handle(
+    "music:spotify-playlist-detail",
+    async (_win, input: { idOrUrl: string; pin?: boolean }) => {
+      return requireMusicService().getSpotifyPlaylistDetail(String(input?.idOrUrl ?? ""), {
+        pin: input?.pin === true,
+      });
+    },
+  );
+
+  ipc.handle("music:spotify-remove-pinned", (_win, playlistId: string) => {
+    return { playlists: requireMusicService().removePinnedSpotifyPlaylist(String(playlistId ?? "")) };
+  });
+
+  ipc.handle("music:spotify-desktop-status", async () => {
+    return requireMusicService().getSpotifyDesktopStatus();
+  });
+
+  ipc.handle("music:spotify-desktop-state", async () => {
+    return requireMusicService().getSpotifyDesktopState();
+  });
+
+  ipc.handle(
+    "music:spotify-desktop-play",
+    async (_win, input: { trackUri: string; contextUri?: string }) => {
+      return requireMusicService().playSpotifyDesktopTrack(
+        String(input?.trackUri ?? ""),
+        typeof input?.contextUri === "string" ? input.contextUri : undefined,
+      );
+    },
+  );
+
+  ipc.handle(
+    "music:spotify-desktop-control",
+    async (_win, input: { action: SpotifyDesktopControlAction; value?: number }) => {
+      return requireMusicService().controlSpotifyDesktop(
+        input?.action,
+        typeof input?.value === "number" ? input.value : undefined,
+      );
+    },
+  );
+
+  ipc.handle("music:spotify-open-external", async (_win, uriOrUrl: string) => {
+    return requireMusicService().openSpotifyExternal(String(uriOrUrl ?? ""));
   });
 
   ipc.handle("music:floating-sync", async (_win, payload: FloatingVinylStatePayload) => {

@@ -258,3 +258,81 @@ export async function searchOnlineBookMetadata(
   }
   return result;
 }
+
+/**
+ * Fast, low-latency online metadata & synopsis lookup for the 3D bookshop reading guide.
+ * Prioritizes WeRead for Chinese books and resolves early as soon as a high-confidence match
+ * with a substantive description arrives, avoiding multi-second stalls on blocked endpoints.
+ */
+export async function lookupFastBookMetadata(
+  input: string,
+  book?: { title: string; author: string; isbn?: string },
+  timeoutMs = 3_800,
+): Promise<BookMetadataCandidate | null> {
+  const query = parseMetadataQuery(input, book);
+  if (!query) return null;
+
+  const isChinese = /\p{Script=Han}/u.test(input);
+  const sources: BookMetadataSource[] = query.isbn
+    ? ["openlibrary", "google-books", "weread"]
+    : isChinese
+      ? ["weread", "google-books"]
+      : ["google-books", "openlibrary", "weread"];
+
+  return new Promise<BookMetadataCandidate | null>((resolve) => {
+    let settled = false;
+    let remaining = sources.length;
+    let best: { candidate: BookMetadataCandidate; score: number } | null = null;
+
+    const finish = (candidate: BookMetadataCandidate | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(candidate);
+    };
+
+    const timer = setTimeout(() => {
+      finish(best?.candidate ?? null);
+    }, timeoutMs);
+
+    const consider = (candidates: BookMetadataCandidate[], source: BookMetadataSource) => {
+      for (const candidate of candidates) {
+        const score = metadataRank(query, candidate);
+        if (!Number.isFinite(score)) continue;
+        const hasDesc = candidate.description.trim().length >= 36;
+        const bestHasDesc = Boolean(best && best.candidate.description.trim().length >= 36);
+        const isBetter =
+          !best ||
+          (hasDesc && !bestHasDesc) ||
+          (hasDesc === bestHasDesc && score < best.score) ||
+          (hasDesc && bestHasDesc && score === best.score && candidate.description.length > best.candidate.description.length);
+        if (isBetter) {
+          best = { candidate, score };
+        }
+      }
+      // Resolve immediately if primary catalog returned a solid match with real synopsis
+      if (
+        best &&
+        best.candidate.description.trim().length >= 50 &&
+        best.score <= 2 &&
+        (source === sources[0] || isChinese && source === "weread")
+      ) {
+        finish(best.candidate);
+      }
+    };
+
+    for (const source of sources) {
+      catalogs[source](query)
+        .then((list) => {
+          consider(list, source);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          remaining -= 1;
+          if (remaining <= 0) {
+            finish(best?.candidate ?? null);
+          }
+        });
+    }
+  });
+}

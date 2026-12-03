@@ -1,8 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ReaderTranslationInput, ReaderTranslationSettingsInput } from "../src/types/desktop";
-import type { DownloadCoverHint, ReaderAnnotationInput } from "../src/types/desktop";
+import type { BookGuideRequest, DownloadCoverHint, ReaderAnnotationInput } from "../src/types/desktop";
 import type {
-  AgentEvent, AppMenuActionEvent, AppQuickActionEvent, BrowserStateSnapshot, CarouselDeckPayload, ConceptVisualPayload,
+  AgentEvent, AppMenuActionEvent, AppQuickActionEvent, BrowserStateSnapshot, CarouselDeckPayload, CompanionStreamEvent, ConceptVisualPayload,
   ConnectionsChangedEvent, DesktopBridgeApi, DockContextMenuItem, MonthlyPosterPayload, OmniboxSuggestionItem, PetQuickQuoteEvent, PetWindowState, ReadingCardPayload, StudyTvBounds, StudyTvStateSnapshot, WeReadQrEvent,
 } from "../src/types/desktop";
 
@@ -256,6 +256,7 @@ const desktopApi = {
     readingStats: (monthKey?: string) => ipcRenderer.invoke("library:reading-stats", monthKey),
     findRelatedHighlights: (text: string, limit?: number) =>
       ipcRenderer.invoke("library:find-related-highlights", { text, limit }),
+    getBookGuide: (input: BookGuideRequest) => ipcRenderer.invoke("library:get-book-guide", input),
   },
   notebooks: {
     list: () => ipcRenderer.invoke("notebooks:list"),
@@ -407,9 +408,28 @@ const desktopApi = {
       ipcRenderer.invoke("music:netease-playlist-detail", input),
     removePinnedNeteasePlaylist: (playlistId: string) =>
       ipcRenderer.invoke("music:netease-remove-pinned", playlistId),
+    getNeteaseRecommendedSongs: () => ipcRenderer.invoke("music:netease-recommend"),
     searchNeteaseSongs: (query: string) => ipcRenderer.invoke("music:netease-search", query),
     getNeteaseSongUrl: (songId: number) => ipcRenderer.invoke("music:netease-song-url", songId),
     getNeteaseSongLyric: (songId: number) => ipcRenderer.invoke("music:netease-song-lyric", songId),
+    resolveBilibiliInput: (input: { queryOrUrl: string; pin?: boolean }) =>
+      ipcRenderer.invoke("music:bili-resolve", input),
+    searchBilibili: (query: string) => ipcRenderer.invoke("music:bili-search", query),
+    removePinnedBilibiliPlaylist: (playlistId: string) =>
+      ipcRenderer.invoke("music:bili-remove-pinned", playlistId),
+    getBilibiliAudioUrl: (input: { bvid: string; cid?: number }) =>
+      ipcRenderer.invoke("music:bili-audio-url", input),
+    getSpotifyPlaylistDetail: (input: { idOrUrl: string; pin?: boolean }) =>
+      ipcRenderer.invoke("music:spotify-playlist-detail", input),
+    removePinnedSpotifyPlaylist: (playlistId: string) =>
+      ipcRenderer.invoke("music:spotify-remove-pinned", playlistId),
+    getSpotifyDesktopStatus: () => ipcRenderer.invoke("music:spotify-desktop-status"),
+    getSpotifyDesktopState: () => ipcRenderer.invoke("music:spotify-desktop-state"),
+    playSpotifyDesktopTrack: (input: { trackUri: string; contextUri?: string }) =>
+      ipcRenderer.invoke("music:spotify-desktop-play", input),
+    controlSpotifyDesktop: (input: { action: string; value?: number }) =>
+      ipcRenderer.invoke("music:spotify-desktop-control", input),
+    openSpotifyExternal: (uriOrUrl: string) => ipcRenderer.invoke("music:spotify-open-external", uriOrUrl),
     syncFloatingState: (payload) => ipcRenderer.invoke("music:floating-sync", payload),
     getFloatingState: () => ipcRenderer.invoke("music:floating-get-state"),
     sendFloatingAction: (action) => ipcRenderer.invoke("music:floating-action", action),
@@ -433,6 +453,31 @@ const desktopApi = {
       };
     },
   },
+  flash: {
+    listGames: () => ipcRenderer.invoke("flash:list-games"),
+    getCuratedCatalog: () => ipcRenderer.invoke("flash:curated-catalog"),
+    searchArchiveGames: (query: string) => ipcRenderer.invoke("flash:search-archive", query),
+    installArchiveGame: (input: { identifier: string; title?: string }) =>
+      ipcRenderer.invoke("flash:install-archive", input),
+    importLocal: (mode: "files" | "directory") => ipcRenderer.invoke("flash:import-local", mode),
+    importDroppedBuffer: (input: { fileName: string; bytes: Uint8Array }) =>
+      ipcRenderer.invoke("flash:import-buffer", input),
+    addRemoteUrl: (input: { url: string; title?: string; progressKey?: string }) =>
+      ipcRenderer.invoke("flash:add-url", input),
+    cancelDownload: () => ipcRenderer.invoke("flash:cancel-download"),
+    togglePin: (gameId: string) => ipcRenderer.invoke("flash:toggle-pin", gameId),
+    renameGame: (input: { gameId: string; title: string }) => ipcRenderer.invoke("flash:rename-game", input),
+    markPlayed: (gameId: string) => ipcRenderer.invoke("flash:mark-played", gameId),
+    removeGame: (gameId: string) => ipcRenderer.invoke("flash:remove-game", gameId),
+    onDownloadProgress: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: Parameters<typeof callback>[0]) =>
+        callback(payload);
+      ipcRenderer.on("flash:download-progress", listener);
+      return () => {
+        ipcRenderer.removeListener("flash:download-progress", listener);
+      };
+    },
+  },
   tv: {
     getState: () => ipcRenderer.invoke("tv:get-state"),
     openUrl: (url: string) => ipcRenderer.invoke("tv:open-url", url),
@@ -450,6 +495,34 @@ const desktopApi = {
       ipcRenderer.on("tv:state", listener);
       return () => {
         ipcRenderer.removeListener("tv:state", listener);
+      };
+    },
+  },
+  companion: {
+    getHistory: (avatarId: string) => ipcRenderer.invoke("companion:get-history", avatarId),
+    send: (input) => ipcRenderer.invoke("companion:send", input),
+    abort: () => ipcRenderer.invoke("companion:abort"),
+    clearHistory: (avatarId: string) => ipcRenderer.invoke("companion:clear-history", avatarId),
+    listMemories: (avatarId: string) => ipcRenderer.invoke("companion:list-memories", avatarId),
+    addMemory: (input) => ipcRenderer.invoke("companion:add-memory", input),
+    deleteMemory: (id: string) => ipcRenderer.invoke("companion:delete-memory", id),
+    listArcadeApps: () => ipcRenderer.invoke("companion:list-arcade-apps"),
+    getArcadeApp: (id: string) => ipcRenderer.invoke("companion:get-arcade-app", id),
+    saveArcadeApp: (input) => ipcRenderer.invoke("companion:save-arcade-app", input),
+    deleteArcadeApp: (id: string) => ipcRenderer.invoke("companion:delete-arcade-app", id),
+    toggleArcadePin: (input) => ipcRenderer.invoke("companion:toggle-arcade-pin", input),
+    markArcadePlayed: (id: string) => ipcRenderer.invoke("companion:mark-arcade-played", id),
+    repairArcadeApp: (input) => ipcRenderer.invoke("companion:repair-arcade-app", input),
+    listGameStats: (avatarId: string) => ipcRenderer.invoke("companion:list-game-stats", avatarId),
+    recordGameResult: (input) => ipcRenderer.invoke("companion:record-game-result", input),
+    getModelOverride: () => ipcRenderer.invoke("companion:get-model-override"),
+    saveModelOverride: (input) => ipcRenderer.invoke("companion:save-model-override", input),
+    onEvent: (callback: (event: CompanionStreamEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: CompanionStreamEvent) =>
+        callback(payload);
+      ipcRenderer.on("companion:event", listener);
+      return () => {
+        ipcRenderer.removeListener("companion:event", listener);
       };
     },
   },

@@ -11,7 +11,9 @@ export * from "./desktop/browser";
 export * from "./desktop/router";
 export * from "./desktop/reader";
 export * from "./desktop/music";
+export * from "./desktop/flash";
 export * from "./desktop/tv";
+export * from "./desktop/companion";
 export * from "./desktop/app";
 export * from "./desktop/bridge";
 

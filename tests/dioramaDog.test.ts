@@ -1,5 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { findNearestWalkableCell, findWalkableGridPath } from "../src/components/desktop/dioramaDogController";
+import {
+  findNearestWalkableCell,
+  findWalkableGridPath,
+  lerpAngleShortest,
+  resolveDogClipName,
+} from "../src/components/desktop/dioramaDogController";
 
 describe("3D Diorama Golden Retriever floor pathfinding", () => {
   it("routes cleanly around furniture obstacles without cutting diagonal corners", () => {
@@ -31,5 +38,30 @@ describe("3D Diorama Golden Retriever floor pathfinding", () => {
 
     expect(findNearestWalkableCell(walkable, cols, rows, 0, 0)).toEqual({ col: 2, row: 2 });
     expect(findNearestWalkableCell(walkable, cols, rows, 3, 2)).toEqual({ col: 3, row: 2 });
+  });
+
+  it("interpolates 3D dog yaw along the shortest arc across the ±PI seam", () => {
+    const start = Math.PI - 0.1;
+    const target = -Math.PI + 0.1;
+    const mid = lerpAngleShortest(start, target, 0.5);
+    // Should step +0.1 across +PI instead of rotating ~350 deg backward
+    expect(mid).toBeCloseTo(Math.PI, 4);
+  });
+
+  it("resolves skeletal animation clip names cleanly and bundles valid CC0 3D golden-dog.glb", () => {
+    const absPath = path.resolve(__dirname, "..", "public", "models", "golden-dog.glb");
+    expect(fs.existsSync(absPath)).toBe(true);
+
+    const buf = fs.readFileSync(absPath);
+    expect(buf.toString("ascii", 0, 4)).toBe("glTF");
+    const jsonLen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString("utf8")) as {
+      animations?: Array<{ name?: string }>;
+    };
+    const names = (gltf.animations ?? []).map((a) => a.name ?? "");
+    expect(resolveDogClipName("idle", names)).toBe("AnimalArmature|Idle");
+    expect(resolveDogClipName("walk", names)).toBe("AnimalArmature|Walk");
+    expect(resolveDogClipName("run", names)).toBe("AnimalArmature|Gallop");
+    expect(resolveDogClipName("jump", names)).toBe("AnimalArmature|Jump_ToIdle");
   });
 });

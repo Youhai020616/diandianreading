@@ -17,7 +17,16 @@ export function shouldStartHidden(): boolean {
 
 /** Run `reveal` the first time the app becomes active (Dock click, Cmd-Tab or clicking a window). */
 export function revealWhenActivated(reveal: () => void): void {
-  app.once("did-become-active", reveal);
+  let done = false;
+  const trigger = () => {
+    if (done) return;
+    done = true;
+    app.off("did-become-active", trigger);
+    app.off("activate", trigger);
+    reveal();
+  };
+  app.on("did-become-active", trigger);
+  app.on("activate", trigger);
 }
 
 /** Restart the agent engine (never a window) when the Harness plugins or the SDK bridge change. */

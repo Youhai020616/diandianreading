@@ -1,0 +1,13 @@
+3D Study Companion Dog Model License Notice
+===========================================
+
+File: `public/models/golden-dog.glb`
+
+Derived from: Quaternius — Ultimate Animated Animal Pack (`ShibaInu.glb`),
+distributed under CC0 1.0 Universal (Public Domain Dedication):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Free for personal and commercial use with no attribution required.
+Runtime materials and ear/tail bone styling are customized at load time in
+`src/components/desktop/dioramaDogController.ts` to render 点点读书's
+Golden Retriever companion ("小金毛可乐").

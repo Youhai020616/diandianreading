@@ -282,7 +282,7 @@ export const FloatingVinylOverlay: React.FC = () => {
             <div className="fvinyl-sheen" aria-hidden="true" />
             <div className="fvinyl-label">
               {state.coverUrl ? (
-                <img src={state.coverUrl} alt="" className="fvinyl-cover" draggable={false} />
+                <img src={state.coverUrl} alt="" className="fvinyl-cover" referrerPolicy="no-referrer" draggable={false} />
               ) : (
                 <div className="fvinyl-label-fallback">
                   <span>点点</span>

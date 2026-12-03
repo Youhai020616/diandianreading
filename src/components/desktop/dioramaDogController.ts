@@ -1,26 +1,32 @@
 import * as THREE from "three";
-import keleSpriteUrl from "../../assets/kele-pet.webp";
-import type { GoldenPetState } from "../GoldenPet";
+import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  buildSharedRoomNavGrid,
+  findNearestWalkableCell,
+  findWalkableGridPath,
+  gridCellToWorld,
+  lerpAngleShortest,
+  sampleNavGridHeight,
+  worldToGridCell,
+  type GridCell,
+  type RoomNavGrid,
+} from "./roomNavGrid";
 
-const SPRITE_COLS = 8;
-const SPRITE_ROWS = 8;
-const UV_INSET = 0.0022;
+export { findNearestWalkableCell, findWalkableGridPath, lerpAngleShortest, type GridCell };
 
-const DOG_ANIMATIONS: Record<GoldenPetState, { row: number; durations: readonly number[] }> = {
-  idle: { row: 0, durations: [0.28, 0.11, 0.11, 0.14, 0.14, 0.32] },
-  waving: { row: 1, durations: [0.14, 0.14, 0.14, 0.28] },
-  jumping: { row: 2, durations: [0.14, 0.14, 0.14, 0.14, 0.28] },
-  failed: { row: 3, durations: [0.14, 0.14, 0.14, 0.14, 0.14, 0.14, 0.14, 0.24] },
-  waiting: { row: 4, durations: [0.15, 0.15, 0.15, 0.15, 0.15, 0.26] },
-  running: { row: 5, durations: [0.12, 0.12, 0.12, 0.12, 0.12, 0.22] },
-  "run-right": { row: 6, durations: [0.12, 0.12, 0.12, 0.12, 0.12, 0.12, 0.12, 0.22] },
-  "run-left": { row: 7, durations: [0.12, 0.12, 0.12, 0.12, 0.12, 0.12, 0.12, 0.22] },
+const DOG_MODEL_REL_PATH = "./models/golden-dog.glb";
+const TARGET_DOG_HEIGHT = 1.16;
+
+export type DogClipMode = "idle" | "look" | "sniff" | "walk" | "run" | "jump";
+
+const CLIP_CANDIDATES: Record<DogClipMode, readonly string[]> = {
+  idle: ["AnimalArmature|Idle", "Idle"],
+  look: ["AnimalArmature|Idle_2", "Idle_2", "AnimalArmature|Idle", "Idle"],
+  sniff: ["AnimalArmature|Idle_2_HeadLow", "Idle_2_HeadLow", "AnimalArmature|Eating", "Eating"],
+  walk: ["AnimalArmature|Walk", "Walk"],
+  run: ["AnimalArmature|Gallop", "Gallop", "AnimalArmature|Walk", "Walk"],
+  jump: ["AnimalArmature|Jump_ToIdle", "Jump_ToIdle", "AnimalArmature|Gallop_Jump", "Gallop_Jump"],
 };
-
-export interface GridCell {
-  col: number;
-  row: number;
-}
 
 export interface DogScreenAnchor {
   x: number;
@@ -28,146 +34,54 @@ export interface DogScreenAnchor {
   visible: boolean;
 }
 
-interface CachedFloorScan {
-  gridMinX: number;
-  gridMaxX: number;
-  gridMinZ: number;
-  gridMaxZ: number;
-  floorY: number;
-  walkableGrid: boolean[];
-  walkableCells: GridCell[];
-  cellHeights: Float32Array;
-  spawnX: number;
-  spawnY: number;
-  spawnZ: number;
+let cachedDogGlbPromise: Promise<ArrayBuffer> | null = null;
+
+function resolvePublicAsset(relPath: string): string {
+  return new URL(relPath, window.location.href).href;
 }
 
-let cachedRoomFloorScan: CachedFloorScan | null = null;
+async function fetchLocalArrayBuffer(relPath: string): Promise<ArrayBuffer> {
+  const url = resolvePublicAsset(relPath);
+  if (url.startsWith("file:")) {
+    return new Promise<ArrayBuffer>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", url, true);
+      xhr.responseType = "arraybuffer";
+      xhr.onload = () => {
+        if (xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)) {
+          resolve(xhr.response as ArrayBuffer);
+        } else {
+          reject(new Error(`Failed to load ${url} (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error(`Failed to load local dog model ${relPath}`));
+      xhr.send();
+    });
+  }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} loading ${url}`);
+  return res.arrayBuffer();
+}
 
-/**
- * Finds the nearest walkable cell to `(targetCol, targetRow)` on a boolean walkability grid.
- */
-export function findNearestWalkableCell(
-  walkable: readonly boolean[],
-  cols: number,
-  rows: number,
-  targetCol: number,
-  targetRow: number,
-): GridCell | null {
-  const clampC = Math.max(0, Math.min(cols - 1, targetCol));
-  const clampR = Math.max(0, Math.min(rows - 1, targetRow));
-  if (walkable[clampR * cols + clampC]) {
-    return { col: clampC, row: clampR };
+function loadDogGlbBuffer(): Promise<ArrayBuffer> {
+  if (!cachedDogGlbPromise) {
+    cachedDogGlbPromise = fetchLocalArrayBuffer(DOG_MODEL_REL_PATH).catch((err) => {
+      cachedDogGlbPromise = null;
+      throw err;
+    });
   }
-  let best: GridCell | null = null;
-  let bestDistSq = Infinity;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      if (!walkable[r * cols + c]) continue;
-      const dSq = (c - clampC) * (c - clampC) + (r - clampR) * (r - clampR);
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        best = { col: c, row: r };
-      }
-    }
-  }
-  return best;
+  return cachedDogGlbPromise;
 }
 
 /**
- * 8-directional BFS pathfinder with diagonal corner-cutting guard so the 3D Golden Retriever
- * trots smoothly around the bed, desk chair, beanbag, coffee table, and TV stand without clipping.
+ * Picks the best matching animation clip name from a loaded GLB clip list for a dog state.
  */
-export function findWalkableGridPath(
-  walkable: readonly boolean[],
-  cols: number,
-  rows: number,
-  start: GridCell,
-  goal: GridCell,
-): GridCell[] {
-  const safeStart = findNearestWalkableCell(walkable, cols, rows, start.col, start.row);
-  const safeGoal = findNearestWalkableCell(walkable, cols, rows, goal.col, goal.row);
-  if (!safeStart || !safeGoal) return [];
-  if (safeStart.col === safeGoal.col && safeStart.row === safeGoal.row) return [safeGoal];
-
-  const total = cols * rows;
-  const visited = new Uint8Array(total);
-  const parent = new Int32Array(total).fill(-1);
-  const startIdx = safeStart.row * cols + safeStart.col;
-  const goalIdx = safeGoal.row * cols + safeGoal.col;
-
-  const queue: number[] = [startIdx];
-  visited[startIdx] = 1;
-  let head = 0;
-
-  const dirs: ReadonlyArray<[number, number]> = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-    [1, 1],
-    [1, -1],
-    [-1, 1],
-    [-1, -1],
-  ];
-
-  let found = false;
-  while (head < queue.length) {
-    const cur = queue[head++]!;
-    if (cur === goalIdx) {
-      found = true;
-      break;
-    }
-    const cc = cur % cols;
-    const cr = (cur - cc) / cols;
-    for (const [dc, dr] of dirs) {
-      const nc = cc + dc;
-      const nr = cr + dr;
-      if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
-      const nIdx = nr * cols + nc;
-      if (visited[nIdx] || !walkable[nIdx]) continue;
-      // Prevent corner cutting across diagonal furniture edges
-      if (dc !== 0 && dr !== 0) {
-        if (!walkable[cr * cols + nc] || !walkable[nr * cols + cc]) continue;
-      }
-      visited[nIdx] = 1;
-      parent[nIdx] = cur;
-      queue.push(nIdx);
-    }
+export function resolveDogClipName(mode: DogClipMode, availableNames: readonly string[]): string | null {
+  const nameSet = new Set(availableNames);
+  for (const candidate of CLIP_CANDIDATES[mode]) {
+    if (nameSet.has(candidate)) return candidate;
   }
-
-  if (!found) return [];
-  const raw: GridCell[] = [];
-  let trace = goalIdx;
-  while (trace !== -1 && trace !== startIdx) {
-    const c = trace % cols;
-    const r = (trace - c) / cols;
-    raw.push({ col: c, row: r });
-    trace = parent[trace]!;
-  }
-  raw.reverse();
-
-  // Keep only direction-change vertices so locomotion glides cleanly in straight segments
-  if (raw.length <= 2) return raw;
-  const simplified: GridCell[] = [];
-  let prev = safeStart;
-  for (let i = 0; i < raw.length; i++) {
-    const curr = raw[i]!;
-    const next = raw[i + 1];
-    if (!next) {
-      simplified.push(curr);
-      break;
-    }
-    const d1c = Math.sign(curr.col - prev.col);
-    const d1r = Math.sign(curr.row - prev.row);
-    const d2c = Math.sign(next.col - curr.col);
-    const d2r = Math.sign(next.row - curr.row);
-    if (d1c !== d2c || d1r !== d2r) {
-      simplified.push(curr);
-    }
-    prev = curr;
-  }
-  return simplified;
+  return availableNames[0] ?? null;
 }
 
 function createSoftShadowTexture(): THREE.CanvasTexture {
@@ -175,10 +89,10 @@ function createSoftShadowTexture(): THREE.CanvasTexture {
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext("2d")!;
-  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 58);
-  grad.addColorStop(0, "rgba(18, 12, 8, 0.42)");
-  grad.addColorStop(0.52, "rgba(18, 12, 8, 0.2)");
-  grad.addColorStop(1, "rgba(18, 12, 8, 0)");
+  const grad = ctx.createRadialGradient(64, 64, 10, 64, 64, 58);
+  grad.addColorStop(0, "rgba(22, 14, 8, 0.44)");
+  grad.addColorStop(0.55, "rgba(22, 14, 8, 0.2)");
+  grad.addColorStop(1, "rgba(22, 14, 8, 0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(canvas);
@@ -209,17 +123,50 @@ function createRippleTexture(): THREE.CanvasTexture {
 }
 
 /**
- * True 3D Golden Retriever companion ("小金毛可乐") living directly on the wooden oak floor
- * inside the Three.js 3D Isometric Study Room.
- * - Uses the exact `kele-pet.webp` 8x8 animated sprite sheet with depth testing & paw contact shadow
- * - Automatically maps open floor planks via downward 3D raycasts to avoid all room furniture
- * - Supports autonomous roaming, floor-click summoning with 3D ripple, and joyful click-to-pet hops
+ * Cozy red leather collar with a tiny golden bell mounted directly onto the 3D dog's `Neck2` bone.
+ * Sized in unscaled Quaternius bone units (armature has 100x scale, so 0.004 ≈ 40cm scaled down).
+ */
+function createDogCollarProp(): THREE.Group {
+  const collar = new THREE.Group();
+  collar.name = "goldenDogCollar";
+
+  const strapMat = new THREE.MeshStandardMaterial({
+    color: "#d94b3d",
+    roughness: 0.46,
+    metalness: 0.08,
+  });
+  const bellMat = new THREE.MeshStandardMaterial({
+    color: "#f6c445",
+    roughness: 0.24,
+    metalness: 0.75,
+  });
+
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.00325, 0.00052, 10, 24), strapMat);
+  band.rotation.x = Math.PI / 2;
+  collar.add(band);
+
+  const bell = new THREE.Mesh(new THREE.SphereGeometry(0.00095, 14, 12), bellMat);
+  bell.position.set(0, -0.00095, 0.0035);
+  collar.add(bell);
+  collar.position.set(0, 0.0003, -0.0002);
+
+  return collar;
+}
+
+/**
+ * True 3D Rigged & Animated Golden Retriever companion ("小金毛可乐") living directly on the
+ * wooden oak floor inside the Three.js 3D Isometric Study Room.
+ * - Powered by CC0 Quaternius rigged GLB (`public/models/golden-dog.glb`) restyled with warm
+ *   honey-gold Retriever fur, soft drooping ears, cozy red collar with gold bell, and smooth
+ *   skeletal animations (`Walk`, `Gallop`, `Idle`, `Idle_2`, `Idle_2_HeadLow`, `Jump_ToIdle`)
+ * - Automatically maps open floor planks via single-pass heightfield rasterization to avoid furniture
+ * - Supports autonomous roaming with true 3D yaw steering, floor-click ripple summoning, and joyful
+ *   click-to-pet hops with wagging tail
  */
 export class DioramaDogController {
   private readonly group = new THREE.Group();
-  private readonly dogMesh: THREE.Mesh;
-  private readonly spriteTex: THREE.Texture;
-  private readonly dogMat: THREE.MeshBasicMaterial;
+  private readonly dogPivot = new THREE.Group();
+  private readonly hitTarget: THREE.Mesh;
   private readonly shadowMesh: THREE.Mesh;
   private readonly shadowTex: THREE.CanvasTexture;
   private readonly shadowMat: THREE.MeshBasicMaterial;
@@ -228,8 +175,22 @@ export class DioramaDogController {
   private readonly rippleMat: THREE.MeshBasicMaterial;
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
-  private readonly gridCols = 26;
-  private readonly gridRows = 26;
+  private dogModel: THREE.Group | null = null;
+  private mixer: THREE.AnimationMixer | null = null;
+  private readonly clipActions = new Map<string, THREE.AnimationAction>();
+  private activeAction: THREE.AnimationAction | null = null;
+  private activeClipMode: DogClipMode = "idle";
+  private readonly furMaterials: Array<{ mat: THREE.MeshStandardMaterial; dayColor: THREE.Color; nightColor: THREE.Color }> = [];
+  private headBone: THREE.Object3D | null = null;
+  private earBones: Array<{ bone: THREE.Object3D; side: -1 | 1; segment: 1 | 2 }> = [];
+  private tailBones: THREE.Object3D[] = [];
+  private collarProp: THREE.Group | null = null;
+  private nightMix = 0;
+  private disposed = false;
+
+  private navGrid!: RoomNavGrid;
+  private gridCols = 34;
+  private gridRows = 34;
   private gridMinX = -4;
   private gridMaxX = 4;
   private gridMinZ = -3;
@@ -238,24 +199,26 @@ export class DioramaDogController {
   private walkableCells: GridCell[] = [];
   private cellHeights: Float32Array = new Float32Array(0);
   private floorY = -1.7;
+  private petFaceWorldPos: THREE.Vector3 | null = null;
 
   private dogPos = new THREE.Vector3(0, -1.7, 0);
+  private currentYaw = Math.PI * 0.72;
+  private targetYaw = Math.PI * 0.72;
   private path: THREE.Vector3[] = [];
   private mode: "pause" | "walk" | "petted" = "pause";
+  private isRunningToSummon = false;
   private pauseRemaining = 3.2;
   private pettedRemaining = 0;
-
-  private animState: GoldenPetState = "idle";
-  private animFrame = 0;
-  private animFrameElapsed = 0;
+  private elapsed = 0;
 
   private rippleAge = 1;
   private rippleDuration = 0.72;
-  private readonly dayColor = new THREE.Color("#fffcf7");
-  private readonly nightColor = new THREE.Color("#cfd9f2");
   private readonly tmpVec = new THREE.Vector3();
-  private readonly camRight = new THREE.Vector3();
   private readonly moveDir = new THREE.Vector3();
+  private readonly earQuat = new THREE.Quaternion();
+  private readonly earEuler = new THREE.Euler(0, 0, 0, "XYZ");
+  private readonly tailQuat = new THREE.Quaternion();
+  private readonly tailEuler = new THREE.Euler(0, 0, 0, "XYZ");
 
   constructor(
     parentScene: THREE.Object3D,
@@ -263,51 +226,31 @@ export class DioramaDogController {
     roomWorldBounds: THREE.Box3,
   ) {
     this.group.name = "dioramaGoldenDog";
+    this.dogPivot.name = "dioramaGoldenDogPivot";
+    this.group.add(this.dogPivot);
 
-    // 1. Load exact beloved kele-pet.webp 8x8 sprite sheet
-    const texLoader = new THREE.TextureLoader();
-    this.spriteTex = texLoader.load(keleSpriteUrl, () => {
-      this.applySpriteUv();
-    });
-    this.spriteTex.colorSpace = THREE.SRGBColorSpace;
-    this.spriteTex.minFilter = THREE.LinearFilter;
-    this.spriteTex.magFilter = THREE.LinearFilter;
-    this.spriteTex.generateMipmaps = false;
-    this.spriteTex.wrapS = THREE.ClampToEdgeWrapping;
-    this.spriteTex.wrapT = THREE.ClampToEdgeWrapping;
-    this.spriteTex.repeat.set(1 / SPRITE_COLS - UV_INSET * 2, 1 / SPRITE_ROWS - UV_INSET * 2);
-    this.disposables.push(this.spriteTex);
-
-    this.dogMat = new THREE.MeshBasicMaterial({
-      map: this.spriteTex,
+    // 1. Lightweight invisible click/hover capsule aligned around the 3D Golden Retriever
+    const hitGeo = new THREE.CylinderGeometry(0.56, 0.62, 1.32, 12);
+    hitGeo.translate(0, 0.66, 0);
+    const hitMat = new THREE.MeshBasicMaterial({
       transparent: true,
-      alphaTest: 0.08,
-      side: THREE.DoubleSide,
-      depthTest: true,
+      opacity: 0,
       depthWrite: false,
-      color: this.dayColor.clone(),
     });
-    // Upright Y-axis cylindrical billboard (never tilts backward into sofas/beds/walls under isometric pitch!)
-    const dogGeo = new THREE.PlaneGeometry(1.16, 1.68);
-    // Anchor right at the puppy's paws so it stands squarely on the wooden floor surface
-    dogGeo.translate(0, 1.68 * 0.44, 0);
-    this.disposables.push(this.dogMat, dogGeo);
+    this.disposables.push(hitGeo, hitMat);
+    this.hitTarget = new THREE.Mesh(hitGeo, hitMat);
+    this.hitTarget.userData.hotspotId = "dog";
+    this.dogPivot.add(this.hitTarget);
 
-    this.dogMesh = new THREE.Mesh(dogGeo, this.dogMat);
-    this.dogMesh.rotation.y = Math.atan2(14, -14);
-    this.dogMesh.userData.hotspotId = "dog";
-    this.dogMesh.renderOrder = 2;
-    this.group.add(this.dogMesh);
-
-    // 2. Soft paw contact shadow resting flat on the wooden oak floor
+    // 2. Soft paw contact shadow resting flat on the wooden oak floor (tracks dog's 3D heading)
     this.shadowTex = createSoftShadowTexture();
-    const shadowGeo = new THREE.PlaneGeometry(1.18, 0.78);
+    const shadowGeo = new THREE.PlaneGeometry(0.98, 1.36);
     shadowGeo.rotateX(-Math.PI / 2);
     this.shadowMat = new THREE.MeshBasicMaterial({
       map: this.shadowTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.85,
+      opacity: 0.84,
     });
     this.disposables.push(this.shadowTex, shadowGeo, this.shadowMat);
     this.shadowMesh = new THREE.Mesh(shadowGeo, this.shadowMat);
@@ -330,292 +273,210 @@ export class DioramaDogController {
     this.rippleMesh.renderOrder = 1;
     this.group.add(this.rippleMesh);
 
-    // 4. Scan actual 3D room meshes via downward raycasts to build exact obstacle-free floor grid
+    // 4. Scan actual 3D room meshes via single-pass heightfield rasterizer to build exact floor grid
     this.buildWalkableFloorGrid(floorMeshes, roomWorldBounds);
     this.applyDogTransform(0);
-    this.applySpriteUv();
     parentScene.add(this.group);
+
+    // 5. Async-load the real CC0 rigged 3D Golden Retriever GLB (~831 KB, cached after first load)
+    void this.loadDogModel();
   }
 
-  private buildWalkableFloorGrid(meshes: THREE.Object3D[], bounds: THREE.Box3): void {
-    if (cachedRoomFloorScan) {
-      this.gridMinX = cachedRoomFloorScan.gridMinX;
-      this.gridMaxX = cachedRoomFloorScan.gridMaxX;
-      this.gridMinZ = cachedRoomFloorScan.gridMinZ;
-      this.gridMaxZ = cachedRoomFloorScan.gridMaxZ;
-      this.floorY = cachedRoomFloorScan.floorY;
-      this.walkableGrid = cachedRoomFloorScan.walkableGrid;
-      this.walkableCells = cachedRoomFloorScan.walkableCells;
-      this.cellHeights = cachedRoomFloorScan.cellHeights;
-      this.dogPos.set(
-        cachedRoomFloorScan.spawnX,
-        cachedRoomFloorScan.spawnY,
-        cachedRoomFloorScan.spawnZ,
-      );
+  private async loadDogModel(): Promise<void> {
+    try {
+      const buffer = await loadDogGlbBuffer();
+      if (this.disposed) return;
+
+      const loader = new GLTFLoader();
+      const gltf = await new Promise<GLTF>((resolve, reject) => {
+        loader.parse(buffer.slice(0), "", resolve, (err) =>
+          reject(err instanceof Error ? err : new Error("3D 小金毛模型解析失败")),
+        );
+      });
+      if (this.disposed) {
+        this.disposeObjectTree(gltf.scene);
+        return;
+      }
+
+      const model = gltf.scene;
+      this.restyleGoldenRetrieverMaterials(model);
+
+      // Compute exact unscaled bounding box to normalize height and plant all 4 paws squarely on floorY
+      model.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3().setFromObject(model);
+      const rawHeight = Math.max(0.001, rawBox.max.y - rawBox.min.y);
+      const scale = TARGET_DOG_HEIGHT / rawHeight;
+      model.scale.setScalar(scale);
+      model.updateMatrixWorld(true);
+
+      const scaledBox = new THREE.Box3().setFromObject(model);
+      const center = scaledBox.getCenter(new THREE.Vector3());
+      model.position.set(-center.x, -scaledBox.min.y, -center.z);
+
+      // Discover key bones for head speech-bubble anchor, soft floppy Retriever ears, collar, and tail wag
+      model.traverse((obj) => {
+        obj.frustumCulled = false;
+        if (obj.name === "Head") {
+          this.headBone = obj;
+        } else if (obj.name === "Neck2") {
+          const collar = createDogCollarProp();
+          obj.add(collar);
+          this.collarProp = collar;
+        } else if (obj.name === "Ear1.L") {
+          this.earBones.push({ bone: obj, side: -1, segment: 1 });
+        } else if (obj.name === "Ear2.L") {
+          this.earBones.push({ bone: obj, side: -1, segment: 2 });
+        } else if (obj.name === "Ear1.R") {
+          this.earBones.push({ bone: obj, side: 1, segment: 1 });
+        } else if (obj.name === "Ear2.R") {
+          this.earBones.push({ bone: obj, side: 1, segment: 2 });
+        } else if (obj.name === "Tail1" || obj.name === "Tail2") {
+          this.tailBones.push(obj);
+        }
+      });
+
+      this.dogModel = model;
+      this.dogPivot.add(model);
+
+      // Bind skeletal AnimationMixer & register all clips
+      const mixer = new THREE.AnimationMixer(model);
+      this.mixer = mixer;
+      for (const clip of gltf.animations) {
+        const action = mixer.clipAction(clip);
+        this.clipActions.set(clip.name, action);
+      }
+
+      this.setNightMix(this.nightMix);
+      this.playClipMode(this.mode === "walk" ? (this.isRunningToSummon ? "run" : "walk") : "idle", true);
+    } catch {
+      // Fail gracefully without crashing the 3D Study Room if model loading is interrupted
+    }
+  }
+
+  private restyleGoldenRetrieverMaterials(root: THREE.Object3D): void {
+    const seen = new Set<THREE.Material>();
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = mats.map((orig) => {
+        const std = orig as THREE.MeshStandardMaterial;
+        if (seen.has(orig)) return orig;
+        seen.add(orig);
+
+        const name = orig.name || "";
+        const mat = std.clone();
+        mat.flatShading = false;
+
+        if (name === "Main") {
+          // Warm honey-golden Retriever coat
+          const day = new THREE.Color("#e8b460");
+          const night = new THREE.Color("#c6924a");
+          mat.color.copy(day);
+          mat.roughness = 0.84;
+          mat.metalness = 0.0;
+          mat.emissive.set("#2e1b08");
+          mat.emissiveIntensity = 0.24;
+          this.furMaterials.push({ mat, dayColor: day, nightColor: night });
+        } else if (name === "Main_Light") {
+          // Creamy butter belly, fluffy chest ruff, muzzle & paws
+          const day = new THREE.Color("#fdf0d5");
+          const night = new THREE.Color("#d8c8ae");
+          mat.color.copy(day);
+          mat.roughness = 0.86;
+          mat.metalness = 0.0;
+          mat.emissive.set("#2c2214");
+          mat.emissiveIntensity = 0.2;
+          this.furMaterials.push({ mat, dayColor: day, nightColor: night });
+        } else if (name === "Black") {
+          // Glossy wet puppy nose & paw pads
+          mat.color.set("#241812");
+          mat.roughness = 0.28;
+          mat.metalness = 0.06;
+        } else if (name === "Eyes_White") {
+          mat.color.set("#fffdf8");
+          mat.roughness = 0.22;
+          mat.emissive.set("#3a352e");
+          mat.emissiveIntensity = 0.2;
+        } else if (name === "Eyes_Pupil" || name === "Eyes_Black") {
+          mat.color.set("#21120a");
+          mat.roughness = 0.12;
+          mat.metalness = 0.1;
+        }
+        mat.needsUpdate = true;
+        orig.dispose();
+        return mat;
+      });
+      mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0]!;
+    });
+  }
+
+  private playClipMode(mode: DogClipMode, immediate = false): void {
+    this.activeClipMode = mode;
+    if (!this.mixer || this.clipActions.size === 0) return;
+
+    const clipName = resolveDogClipName(mode, Array.from(this.clipActions.keys()));
+    if (!clipName) return;
+    const nextAction = this.clipActions.get(clipName);
+    if (!nextAction) return;
+
+    if (this.activeAction === nextAction && nextAction.isRunning()) {
       return;
     }
 
-    const padX = (bounds.max.x - bounds.min.x) * 0.08;
-    const padZ = (bounds.max.z - bounds.min.z) * 0.08;
-    this.gridMinX = bounds.min.x + padX;
-    this.gridMaxX = bounds.max.x - padX;
-    this.gridMinZ = bounds.min.z + padZ;
-    this.gridMaxZ = bounds.max.z - padZ;
+    nextAction.reset();
+    nextAction.enabled = true;
+    nextAction.setEffectiveWeight(1);
+    nextAction.setLoop(mode === "jump" ? THREE.LoopRepeat : THREE.LoopRepeat, Infinity);
+    nextAction.timeScale = mode === "run" ? 1.18 : mode === "walk" ? 1.1 : mode === "jump" ? 1.15 : 0.92;
+    nextAction.play();
 
-    const total = this.gridCols * this.gridRows;
-    const hitHeights = new Float32Array(total).fill(-Infinity);
-    const spanX = Math.max(0.001, this.gridMaxX - this.gridMinX);
-    const spanZ = Math.max(0.001, this.gridMaxZ - this.gridMinZ);
-    const invSpanX = this.gridCols / spanX;
-    const invSpanZ = this.gridRows / spanZ;
-
-    // Single-pass O(triangles) 2D barycentric heightfield rasterizer (~3ms once vs ~3500ms for 676 raycasts!)
-    const v0 = new THREE.Vector3();
-    const v1 = new THREE.Vector3();
-    const v2 = new THREE.Vector3();
-
-    const rasterizeMesh = (obj: THREE.Object3D) => {
-      obj.traverse((child) => {
-        const mesh = child as THREE.Mesh;
-        if (!mesh.isMesh || !mesh.geometry) return;
-        const posAttr = mesh.geometry.attributes.position;
-        if (!posAttr) return;
-        mesh.updateWorldMatrix(true, false);
-        const mat = mesh.matrixWorld;
-        const idxAttr = mesh.geometry.index;
-        const triCount = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(posAttr.count / 3);
-
-        for (let t = 0; t < triCount; t++) {
-          const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
-          const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
-          const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
-
-          v0.fromBufferAttribute(posAttr, i0).applyMatrix4(mat);
-          v1.fromBufferAttribute(posAttr, i1).applyMatrix4(mat);
-          v2.fromBufferAttribute(posAttr, i2).applyMatrix4(mat);
-
-          const minX = Math.min(v0.x, v1.x, v2.x);
-          const maxX = Math.max(v0.x, v1.x, v2.x);
-          if (maxX < this.gridMinX || minX > this.gridMaxX) continue;
-          const minZ = Math.min(v0.z, v1.z, v2.z);
-          const maxZ = Math.max(v0.z, v1.z, v2.z);
-          if (maxZ < this.gridMinZ || minZ > this.gridMaxZ) continue;
-
-          // 2D barycentric determinant in XZ plane (skips purely vertical walls)
-          const denom = (v1.z - v2.z) * (v0.x - v2.x) + (v2.x - v1.x) * (v0.z - v2.z);
-          if (Math.abs(denom) < 1e-7) continue;
-          const invDenom = 1 / denom;
-
-          const c0 = Math.max(0, Math.floor((minX - this.gridMinX) * invSpanX));
-          const c1 = Math.min(this.gridCols - 1, Math.floor((maxX - this.gridMinX) * invSpanX));
-          const r0 = Math.max(0, Math.floor((minZ - this.gridMinZ) * invSpanZ));
-          const r1 = Math.min(this.gridRows - 1, Math.floor((maxZ - this.gridMinZ) * invSpanZ));
-
-          for (let r = r0; r <= r1; r++) {
-            const pz = this.gridMinZ + ((r + 0.5) / this.gridRows) * spanZ;
-            for (let c = c0; c <= c1; c++) {
-              const px = this.gridMinX + ((c + 0.5) / this.gridCols) * spanX;
-              const w0 = ((v1.z - v2.z) * (px - v2.x) + (v2.x - v1.x) * (pz - v2.z)) * invDenom;
-              if (w0 < -1e-4) continue;
-              const w1 = ((v2.z - v0.z) * (px - v2.x) + (v0.x - v2.x) * (pz - v2.z)) * invDenom;
-              if (w1 < -1e-4) continue;
-              const w2 = 1 - w0 - w1;
-              if (w2 < -1e-4) continue;
-
-              const y = w0 * v0.y + w1 * v1.y + w2 * v2.y;
-              const cellIdx = r * this.gridCols + c;
-              if (y > hitHeights[cellIdx]!) {
-                hitHeights[cellIdx] = y;
-              }
-            }
-          }
-        }
-      });
-    };
-
-    for (const m of meshes) {
-      rasterizeMesh(m);
+    if (this.activeAction && this.activeAction !== nextAction && !immediate) {
+      this.activeAction.crossFadeTo(nextAction, 0.24, true);
+    } else if (this.activeAction && this.activeAction !== nextAction) {
+      this.activeAction.stop();
     }
+    this.activeAction = nextAction;
+  }
 
-    const heightBins = new Map<number, { sum: number; count: number }>();
-    const lowCutoff = bounds.min.y + (bounds.max.y - bounds.min.y) * 0.32;
-    for (let i = 0; i < total; i++) {
-      const y = hitHeights[i]!;
-      if (!Number.isFinite(y)) {
-        hitHeights[i] = NaN;
-        continue;
-      }
-      if (y < lowCutoff) {
-        const bin = Math.round(y / 0.08);
-        const entry = heightBins.get(bin);
-        if (entry) {
-          entry.sum += y;
-          entry.count += 1;
-        } else {
-          heightBins.set(bin, { sum: y, count: 1 });
-        }
-      }
-    }
+  private buildWalkableFloorGrid(meshes: THREE.Object3D[], bounds: THREE.Box3): void {
+    const shared = buildSharedRoomNavGrid(meshes, bounds);
+    this.navGrid = shared;
+    this.gridCols = shared.cols;
+    this.gridRows = shared.rows;
+    this.gridMinX = shared.minX;
+    this.gridMaxX = shared.maxX;
+    this.gridMinZ = shared.minZ;
+    this.gridMaxZ = shared.maxZ;
+    this.floorY = shared.floorY;
+    this.walkableGrid = shared.dogWalkable;
+    this.walkableCells = shared.dogWalkableCells;
+    this.cellHeights = shared.cellHeights;
+    this.dogPos.set(shared.spawnX, shared.spawnY, shared.spawnZ);
+  }
 
-    // Pick the most frequent low-elevation horizontal plane -> exact top surface of the oak planks!
-    let bestBin: { sum: number; count: number } | null = null;
-    for (const entry of heightBins.values()) {
-      if (!bestBin || entry.count > bestBin.count) {
-        bestBin = entry;
-      }
-    }
-    this.floorY = bestBin && bestBin.count > 0 ? bestBin.sum / bestBin.count : bounds.min.y + 0.28;
+  public getNavGrid(): RoomNavGrid {
+    return this.navGrid;
+  }
 
-    // Raw open-floor mask
-    const rawOpen = new Array<boolean>(total).fill(false);
-    for (let i = 0; i < total; i++) {
-      const h = hitHeights[i]!;
-      if (Number.isFinite(h) && Math.abs(h - this.floorY) <= 0.1) {
-        rawOpen[i] = true;
-      }
-    }
-
-    // Erode around walls & furniture so the puppy's body, ears, and tail stay cleanly clear of sofas & tables!
-    const erodeMask = (source: readonly boolean[], radius: number): boolean[] => {
-      const out = new Array<boolean>(total).fill(false);
-      for (let r = radius; r < this.gridRows - radius; r++) {
-        for (let c = radius; c < this.gridCols - radius; c++) {
-          let ok = true;
-          for (let dr = -radius; dr <= radius && ok; dr++) {
-            for (let dc = -radius; dc <= radius; dc++) {
-              if (!source[(r + dr) * this.gridCols + (c + dc)]) {
-                ok = false;
-                break;
-              }
-            }
-          }
-          if (ok) out[r * this.gridCols + c] = true;
-        }
-      }
-      return out;
-    };
-
-    const safeWide = erodeMask(rawOpen, 2);
-    const wideCount = safeWide.reduce((acc, v) => acc + (v ? 1 : 0), 0);
-    const safeTight = wideCount >= 14 ? safeWide : erodeMask(rawOpen, 1);
-
-    // Keep largest connected floor island so the puppy can never get stranded in an unreachable nook
-    const chosenMask = safeTight.some(Boolean) ? safeTight : rawOpen;
-    const visited = new Uint8Array(total);
-    let largestComponent: GridCell[] = [];
-    for (let r = 0; r < this.gridRows; r++) {
-      for (let c = 0; c < this.gridCols; c++) {
-        const startIdx = r * this.gridCols + c;
-        if (!chosenMask[startIdx] || visited[startIdx]) continue;
-        const comp: GridCell[] = [];
-        const q = [startIdx];
-        visited[startIdx] = 1;
-        for (let head = 0; head < q.length; head++) {
-          const cur = q[head]!;
-          const cc = cur % this.gridCols;
-          const cr = (cur - cc) / this.gridCols;
-          comp.push({ col: cc, row: cr });
-          for (const [dc, dr] of [
-            [1, 0],
-            [-1, 0],
-            [0, 1],
-            [0, -1],
-          ] as const) {
-            const nc = cc + dc;
-            const nr = cr + dr;
-            if (nc < 0 || nc >= this.gridCols || nr < 0 || nr >= this.gridRows) continue;
-            const ni = nr * this.gridCols + nc;
-            if (chosenMask[ni] && !visited[ni]) {
-              visited[ni] = 1;
-              q.push(ni);
-            }
-          }
-        }
-        if (comp.length > largestComponent.length) {
-          largestComponent = comp;
-        }
-      }
-    }
-
-    this.walkableGrid = new Array<boolean>(total).fill(false);
-    this.walkableCells = largestComponent;
-    this.cellHeights = hitHeights;
-    for (const cell of largestComponent) {
-      this.walkableGrid[cell.row * this.gridCols + cell.col] = true;
-    }
-
-    // Start the puppy right near the centroid of the open oak floor so it is immediately visible and cozy
-    let spawnX = 0;
-    let spawnY = this.floorY;
-    let spawnZ = 0;
-    if (largestComponent.length > 0) {
-      let sumC = 0;
-      let sumR = 0;
-      for (const cell of largestComponent) {
-        sumC += cell.col;
-        sumR += cell.row;
-      }
-      const centerCell = findNearestWalkableCell(
-        this.walkableGrid,
-        this.gridCols,
-        this.gridRows,
-        Math.round(sumC / largestComponent.length),
-        Math.round(sumR / largestComponent.length),
-      );
-      if (centerCell) {
-        const startPt = this.cellToWorld(centerCell.col, centerCell.row);
-        spawnX = startPt.x;
-        spawnY = this.sampleSurfaceY(startPt.x, startPt.z);
-        spawnZ = startPt.z;
-      }
-    }
-
-    this.dogPos.set(spawnX, spawnY, spawnZ);
-    cachedRoomFloorScan = {
-      gridMinX: this.gridMinX,
-      gridMaxX: this.gridMaxX,
-      gridMinZ: this.gridMinZ,
-      gridMaxZ: this.gridMaxZ,
-      floorY: this.floorY,
-      walkableGrid: this.walkableGrid,
-      walkableCells: this.walkableCells,
-      cellHeights: this.cellHeights,
-      spawnX,
-      spawnY,
-      spawnZ,
-    };
+  public getWorldPosition(target = new THREE.Vector3()): THREE.Vector3 {
+    return target.copy(this.dogPos);
   }
 
   private sampleSurfaceY(x: number, z: number): number {
-    if (this.cellHeights.length !== this.gridCols * this.gridRows) return this.floorY;
-    const cell = this.worldToCell(x, z);
-    const h = this.cellHeights[cell.row * this.gridCols + cell.col];
-    if (h !== undefined && Number.isFinite(h) && Math.abs(h - this.floorY) <= 0.12) {
-      return Math.max(this.floorY, h);
-    }
-    return this.floorY;
+    return sampleNavGridHeight(this.navGrid, x, z);
   }
 
   private cellToWorld(col: number, row: number): { x: number; z: number } {
-    const u = (col + 0.5) / this.gridCols;
-    const v = (row + 0.5) / this.gridRows;
-    return {
-      x: this.gridMinX + u * (this.gridMaxX - this.gridMinX),
-      z: this.gridMinZ + v * (this.gridMaxZ - this.gridMinZ),
-    };
+    return gridCellToWorld(this.navGrid, col, row);
   }
 
   private worldToCell(x: number, z: number): GridCell {
-    const u = (x - this.gridMinX) / Math.max(0.001, this.gridMaxX - this.gridMinX);
-    const v = (z - this.gridMinZ) / Math.max(0.001, this.gridMaxZ - this.gridMinZ);
-    return {
-      col: Math.max(0, Math.min(this.gridCols - 1, Math.floor(u * this.gridCols))),
-      row: Math.max(0, Math.min(this.gridRows - 1, Math.floor(v * this.gridRows))),
-    };
+    return worldToGridCell(this.navGrid, x, z);
   }
 
   public getHitTarget(): THREE.Object3D {
-    return this.dogMesh;
+    return this.hitTarget;
   }
 
   public getFloorY(): number {
@@ -661,11 +522,14 @@ export class DioramaDogController {
       const pt = this.cellToWorld(c.col, c.row);
       return new THREE.Vector3(pt.x, this.floorY, pt.z);
     });
+    const dest = this.path[this.path.length - 1]!;
+    const totalDist = Math.hypot(dest.x - this.dogPos.x, dest.z - this.dogPos.z);
+    this.isRunningToSummon = totalDist >= 2.2;
     this.mode = "walk";
     this.pettedRemaining = 0;
+    this.playClipMode(this.isRunningToSummon ? "run" : "walk");
 
     // Trigger expanding golden 3D ripple ring right where the user clicked
-    const dest = this.path[this.path.length - 1]!;
     const destY = this.sampleSurfaceY(dest.x, dest.z);
     this.rippleMesh.position.set(dest.x, destY + 0.028, dest.z);
     this.rippleMesh.visible = true;
@@ -673,17 +537,22 @@ export class DioramaDogController {
     return true;
   }
 
-  public pet(): void {
+  public pet(fromWorldPos?: THREE.Vector3): void {
     this.mode = "petted";
     this.path = [];
-    this.pettedRemaining = 1.65;
-    this.setAnimState("jumping");
+    this.isRunningToSummon = false;
+    this.pettedRemaining = fromWorldPos ? 2.4 : 1.75;
+    this.petFaceWorldPos = fromWorldPos ? fromWorldPos.clone() : null;
+    this.playClipMode("jump");
   }
 
   public setNightMix(mix: number): void {
-    const clamped = Math.max(0, Math.min(1, mix));
-    this.dogMat.color.copy(this.dayColor).lerp(this.nightColor, clamped);
-    this.shadowMat.opacity = THREE.MathUtils.lerp(0.84, 0.56, clamped);
+    this.nightMix = Math.max(0, Math.min(1, mix));
+    for (const entry of this.furMaterials) {
+      entry.mat.color.copy(entry.dayColor).lerp(entry.nightColor, this.nightMix);
+      entry.mat.emissiveIntensity = THREE.MathUtils.lerp(0.24, 0.34, this.nightMix);
+    }
+    this.shadowMat.opacity = THREE.MathUtils.lerp(0.82, 0.52, this.nightMix);
   }
 
   public getHeadScreenAnchor(
@@ -691,7 +560,12 @@ export class DioramaDogController {
     viewportWidth: number,
     viewportHeight: number,
   ): DogScreenAnchor {
-    this.tmpVec.set(this.dogPos.x, this.dogPos.y + 1.48, this.dogPos.z);
+    if (this.headBone) {
+      this.headBone.getWorldPosition(this.tmpVec);
+      this.tmpVec.y += 0.48;
+    } else {
+      this.tmpVec.set(this.dogPos.x, this.dogPos.y + 1.46, this.dogPos.z);
+    }
     this.tmpVec.project(camera);
     const visible =
       this.tmpVec.z >= -1 &&
@@ -707,42 +581,21 @@ export class DioramaDogController {
     };
   }
 
-  private setAnimState(next: GoldenPetState): void {
-    if (this.animState === next) return;
-    this.animState = next;
-    this.animFrame = 0;
-    this.animFrameElapsed = 0;
-    this.applySpriteUv();
-  }
-
-  private applySpriteUv(): void {
-    const anim = DOG_ANIMATIONS[this.animState];
-    const col = this.animFrame % SPRITE_COLS;
-    const u = col / SPRITE_COLS + UV_INSET;
-    const v = (SPRITE_ROWS - 1 - anim.row) / SPRITE_ROWS + UV_INSET;
-    this.spriteTex.offset.set(u, v);
-  }
-
-  private applyDogTransform(jumpArc: number, camera?: THREE.Camera): void {
+  private applyDogTransform(jumpArc: number): void {
     const surfaceY = this.sampleSurfaceY(this.dogPos.x, this.dogPos.z);
     this.dogPos.y = surfaceY;
-    this.dogMesh.position.set(this.dogPos.x, surfaceY + 0.02 + jumpArc, this.dogPos.z);
-    if (camera) {
-      // Face camera horizontally ONLY (pure Y rotation) so puppy stands upright & never leans into furniture!
-      this.dogMesh.rotation.y = Math.atan2(
-        camera.position.x - this.dogPos.x,
-        camera.position.z - this.dogPos.z,
-      );
-    }
-    this.shadowMesh.position.set(this.dogPos.x, surfaceY + 0.015, this.dogPos.z);
-    const shadowScale = Math.max(0.68, 1 - jumpArc * 0.72);
+    this.dogPivot.position.set(this.dogPos.x, surfaceY + 0.01 + jumpArc, this.dogPos.z);
+    this.dogPivot.rotation.y = this.currentYaw;
+
+    this.shadowMesh.position.set(this.dogPos.x, surfaceY + 0.014, this.dogPos.z);
+    this.shadowMesh.rotation.y = this.currentYaw;
+    const shadowScale = Math.max(0.68, 1 - jumpArc * 0.65);
     this.shadowMesh.scale.set(shadowScale, shadowScale, 1);
   }
 
   private pickAutonomousRoamTarget(): void {
     if (this.walkableCells.length < 2) return;
     const startCell = this.worldToCell(this.dogPos.x, this.dogPos.z);
-    // Prefer spots at a pleasant stroll distance (not right next to paws)
     const distant = this.walkableCells.filter(
       (c) => Math.hypot(c.col - startCell.col, c.row - startCell.row) >= 4,
     );
@@ -760,11 +613,14 @@ export class DioramaDogController {
       const pt = this.cellToWorld(c.col, c.row);
       return new THREE.Vector3(pt.x, this.floorY, pt.z);
     });
+    this.isRunningToSummon = false;
     this.mode = "walk";
+    this.playClipMode("walk");
   }
 
   public update(dt: number, camera: THREE.Camera): void {
     const clampedDt = Math.min(0.05, Math.max(0, dt));
+    this.elapsed += clampedDt;
 
     // 1. Update floor-click summon ripple animation
     if (this.rippleMesh.visible) {
@@ -778,41 +634,47 @@ export class DioramaDogController {
       }
     }
 
-    // 2. State machine: petted hop / autonomous roam / cozy pause
+    // 2. State machine: joyful petted hop / true 3D trotting & galloping / cozy idle pause
     let jumpArc = 0;
     if (this.mode === "petted") {
       this.pettedRemaining -= clampedDt;
-      const phase = Math.max(0, 1 - this.pettedRemaining / 1.65);
-      jumpArc = Math.abs(Math.sin(phase * Math.PI * 3)) * 0.22;
+      const lookTarget = this.petFaceWorldPos ?? camera.position;
+      this.targetYaw = Math.atan2(
+        lookTarget.x - this.dogPos.x,
+        lookTarget.z - this.dogPos.z,
+      );
+      const phase = Math.max(0, 1 - this.pettedRemaining / 1.75);
+      jumpArc = Math.abs(Math.sin(phase * Math.PI * 2)) * 0.14;
       if (this.pettedRemaining <= 0) {
         this.mode = "pause";
-        this.pauseRemaining = 4.2 + Math.random() * 3.5;
-        this.setAnimState("waving");
+        this.petFaceWorldPos = null;
+        this.pauseRemaining = 4.6 + Math.random() * 3.8;
+        this.playClipMode("look");
       }
     } else if (this.mode === "walk" && this.path.length > 0) {
       const target = this.path[0]!;
       this.moveDir.subVectors(target, this.dogPos);
       this.moveDir.y = 0;
       const dist = this.moveDir.length();
-      const speed = 1.48; // cozy trotting speed across the wooden planks
+      const speed = this.isRunningToSummon ? 2.35 : 1.48;
       if (dist <= speed * clampedDt + 0.04) {
         this.dogPos.x = target.x;
         this.dogPos.z = target.z;
         this.path.shift();
         if (this.path.length === 0) {
           this.mode = "pause";
-          this.pauseRemaining = 4.8 + Math.random() * 5.2;
+          this.isRunningToSummon = false;
+          this.pauseRemaining = 5.2 + Math.random() * 5.2;
           const r = Math.random();
-          this.setAnimState(r < 0.28 ? "waving" : r < 0.52 ? "waiting" : "idle");
+          this.playClipMode(r < 0.35 ? "look" : r < 0.62 ? "sniff" : "idle");
         }
       } else {
         this.moveDir.normalize();
         this.dogPos.x += this.moveDir.x * speed * clampedDt;
         this.dogPos.z += this.moveDir.z * speed * clampedDt;
-        // Project movement onto camera screen-right axis so puppy ALWAYS faces its visual walk direction
-        this.camRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-        const rightDot = this.moveDir.dot(this.camRight);
-        this.setAnimState(rightDot < -0.05 ? "run-left" : "run-right");
+        // True 3D heading toward movement vector (model faces +Z)
+        this.targetYaw = Math.atan2(this.moveDir.x, this.moveDir.z);
+        this.playClipMode(this.isRunningToSummon ? "run" : "walk");
       }
     } else {
       this.pauseRemaining -= clampedDt;
@@ -821,20 +683,90 @@ export class DioramaDogController {
       }
     }
 
-    // 3. Advance sprite-sheet frame cleanly with zero React overhead
-    const anim = DOG_ANIMATIONS[this.animState];
-    this.animFrameElapsed += clampedDt;
-    const frameDur = anim.durations[this.animFrame] ?? 0.14;
-    if (this.animFrameElapsed >= frameDur) {
-      this.animFrameElapsed -= frameDur;
-      this.animFrame = (this.animFrame + 1) % anim.durations.length;
-      this.applySpriteUv();
+    // Smooth shortest-angle 3D body turning
+    const turnAlpha = 1 - Math.exp(-(this.mode === "petted" ? 9.0 : 8.5) * clampedDt);
+    this.currentYaw = lerpAngleShortest(this.currentYaw, this.targetYaw, turnAlpha);
+
+    // 3. Advance skeletal GLB animations
+    if (this.mixer) {
+      this.mixer.update(clampedDt);
+      this.applyGoldenRetrieverBoneOverlays();
     }
 
-    this.applyDogTransform(jumpArc, camera);
+    this.applyDogTransform(jumpArc);
+  }
+
+  /**
+   * Adds soft Golden Retriever drooping ear posture + joyful tail wagging cleanly on top of
+   * the skeletal animation mixer each frame.
+   */
+  private applyGoldenRetrieverBoneOverlays(): void {
+    const t = this.elapsed;
+    const isMoving = this.mode === "walk";
+    const isPetted = this.mode === "petted";
+    const earBounce = isPetted
+      ? Math.sin(t * 14) * 0.12
+      : isMoving
+        ? Math.sin(t * 9.5) * 0.08
+        : Math.sin(t * 2.1) * 0.025;
+
+    for (const { bone, side, segment } of this.earBones) {
+      // Gently fold upright ears outward & downward into plush floppy Golden Retriever ears
+      const foldZ = side * (segment === 1 ? -0.62 : -0.45);
+      const foldX = segment === 1 ? 0.36 + earBounce : 0.24 + earBounce * 0.7;
+      this.earEuler.set(foldX, 0, foldZ, "XYZ");
+      this.earQuat.setFromEuler(this.earEuler);
+      bone.quaternion.multiply(this.earQuat);
+    }
+
+    // Lively happy Golden Retriever tail wag (calm sweep when idle, enthusiastic wag when petted/running)
+    const wagFreq = isPetted ? 16.5 : isMoving ? 10.5 : 5.2;
+    const wagAmp = isPetted ? 0.36 : isMoving ? 0.2 : 0.12;
+    const wagAngle = Math.sin(t * wagFreq) * wagAmp;
+    for (let i = 0; i < this.tailBones.length; i++) {
+      const bone = this.tailBones[i]!;
+      this.tailEuler.set(0, 0, wagAngle * (i === 0 ? 1 : 0.75), "XYZ");
+      this.tailQuat.setFromEuler(this.tailEuler);
+      bone.quaternion.multiply(this.tailQuat);
+    }
+  }
+
+  private disposeObjectTree(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.geometry?.dispose();
+        if (Array.isArray(mesh.material)) {
+          mesh.material.forEach((m) => m.dispose());
+        } else {
+          mesh.material?.dispose();
+        }
+      }
+    });
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.mixer?.stopAllAction();
+    this.mixer = null;
+    this.clipActions.clear();
+    this.activeAction = null;
+    this.furMaterials.length = 0;
+    this.earBones.length = 0;
+    this.tailBones.length = 0;
+    this.headBone = null;
+
+    if (this.collarProp) {
+      this.collarProp.removeFromParent();
+      this.disposeObjectTree(this.collarProp);
+      this.collarProp = null;
+    }
+    if (this.dogModel) {
+      this.dogModel.removeFromParent();
+      this.disposeObjectTree(this.dogModel);
+      this.dogModel = null;
+    }
+
     this.group.removeFromParent();
     for (const item of this.disposables) {
       item.dispose();
