@@ -189,6 +189,12 @@ jobs:
           else
             NOTES_FILE="$RUNNER_TEMP/release-notes.md"
             {
+              echo "Desktop installers for **点点读书 (diandianreading) ${TAG}** (macOS Apple Silicon & Intel, Windows x64, Linux x64 AppImage)."
+              echo ""
+              echo "- Website & fast mirror downloads: https://diandianreading.com/#download"
+              echo "- Workflow guides (中文 / EN): https://diandianreading.com/guides/ · https://diandianreading.com/en/guides/"
+              echo "- Tool comparison: https://diandianreading.com/compare/"
+              echo ""
               echo "### SHA-256 Checksums"
               echo ""
               echo "| File | Size (bytes) | SHA-256 |"

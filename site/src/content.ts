@@ -1,42 +1,10 @@
-// Each screenshot ships as WebP at its display width and twice that (for high-DPI screens), never
-// larger than the original. The originals stay in docs/screenshots for the README.
-import searchImg from "@shots/feature-1-search.png?w=640;1280&quality=82&format=webp&as=img";
-import sendImg from "@shots/feature-2-send.png?w=616;1232&quality=82&format=webp&as=img";
-import readerImg from "@shots/feature-3-reader.png?w=860;1720&quality=82&format=webp&as=img";
-import themesImg from "@shots/feature-3-reader-themes.jpg?w=780;1560&quality=82&format=webp&as=img";
-import askImg from "@shots/feature-4-ask.png?w=394;788&quality=82&format=webp&as=img";
-import visualImg from "@shots/feature-5-visual.png?w=860;1720&quality=82&format=webp&as=img";
-import obsidianImg from "@shots/feature-6-obsidian.jpg?w=1000;2000&quality=82&format=webp&as=img";
+import type { GuideSlug } from "./guides-types";
 import type { Lang } from "./i18n";
-import type { DesktopOS, InstallerCPU } from "./installerDevice";
+import type { DesktopOS } from "./installerDevice";
+import { IMG, type Shot } from "./media";
+import { INSTALLERS, LICENSE_URL, PLUGINS_URL, RELEASES_URL, REPO, SECURITY_URL, VERSION } from "./siteConfig";
 
-export const REPO = "https://github.com/Youhai020616/diandianreading";
-export const VERSION = "2.0.0-beta.6";
-const mirrorBase = import.meta.env.VITE_CN_DOWNLOAD_BASE_URL?.trim().replace(/\/+$/, "");
-const packages = [
-  { platform: "macOS", cpu: "arm64", arch: "Apple Silicon", format: "DMG", file: "mac-arm64.dmg" },
-  { platform: "macOS", cpu: "x64", arch: "Intel", format: "DMG", file: "mac-x64.dmg" },
-  { platform: "Windows", cpu: "x64", arch: "x64", format: "EXE", file: "win-x64.exe" },
-  { platform: "Linux", cpu: "x64", arch: "x64", format: "AppImage", file: "linux-x86_64.AppImage" },
-] satisfies Array<{ platform: DesktopOS; cpu: InstallerCPU; arch: string; format: string; file: string }>;
-export const INSTALLERS = packages.map(({ file, ...installer }) => {
-  const assetPath = `v${VERSION}/diandianreading-${VERSION}-${file}`;
-  const githubUrl = `${REPO}/releases/download/${assetPath}`;
-  return {
-    ...installer,
-    url: mirrorBase ? `${mirrorBase}/${assetPath}` : githubUrl,
-    fallbackUrl: mirrorBase ? githubUrl : undefined,
-  };
-});
-export const RELEASES_URL = `${REPO}/releases`;
-export const SECURITY_URL = `${REPO}/blob/main/SECURITY.md`;
-export const PLUGINS_URL = `${REPO}/tree/main/plugins`;
-
-export type Shot = typeof searchImg & {
-  alt: string;
-  /** Maximum width at which the screenshot is displayed. */
-  displayWidth: number;
-};
+export { INSTALLERS, LICENSE_URL, PLUGINS_URL, RELEASES_URL, REPO, SECURITY_URL, VERSION, type Shot };
 
 export interface Feature {
   id: string;
@@ -47,6 +15,8 @@ export interface Feature {
   shots: Shot[];
   /** "split": text beside the picture. "wide": text above a full-width picture. */
   layout: "split" | "wide";
+  guideSlug?: GuideSlug;
+  guideCta?: string;
 }
 
 /** A headline line made of plain and highlighted runs. */
@@ -54,7 +24,16 @@ export type TitleLine = Array<{ text: string; mark?: boolean }>;
 
 export interface SiteCopy {
   meta: { title: string; description: string };
-  nav: { features: string; developers: string; faq: string; download: string; langLabel: string };
+  nav: {
+    features: string;
+    guides: string;
+    tools: string;
+    compare: string;
+    developers: string;
+    faq: string;
+    download: string;
+    langLabel: string;
+  };
   hero: {
     eyebrow: string;
     title: TitleLine[];
@@ -71,7 +50,23 @@ export interface SiteCopy {
   };
   fragments: { eyebrow: string; title: string; notes: string[]; answer: string; flow: string[]; flowLabel: string };
   features: { title: string; items: Feature[] };
-  dev: { eyebrow: string; title: string; lede: string; notePrefix: string; noteSuffix: string; button: string; code: string };
+  guidesShowcase: {
+    eyebrow: string;
+    title: string;
+    lede: string;
+    allGuides: string;
+    compareCta: string;
+  };
+  dev: {
+    eyebrow: string;
+    title: string;
+    lede: string;
+    notePrefix: string;
+    noteSuffix: string;
+    button: string;
+    guideLink: string;
+    code: string;
+  };
   download: {
     title: string;
     meta: string;
@@ -84,18 +79,17 @@ export interface SiteCopy {
     firstLaunch: string;
   };
   faq: { title: string; items: Array<{ q: string; a: string }> };
-  footer: { tagline: string; releases: string; security: string; license: string; linksLabel: string };
+  footer: {
+    tagline: string;
+    guides: string;
+    compare: string;
+    llms: string;
+    releases: string;
+    security: string;
+    license: string;
+    linksLabel: string;
+  };
 }
-
-const IMG = {
-  search: { ...searchImg, displayWidth: 640 },
-  send: { ...sendImg, displayWidth: 616 },
-  reader: { ...readerImg, displayWidth: 860 },
-  themes: { ...themesImg, displayWidth: 780 },
-  ask: { ...askImg, displayWidth: 394 },
-  visual: { ...visualImg, displayWidth: 860 },
-  obsidian: { ...obsidianImg, displayWidth: 1000 },
-};
 
 const pluginCode = (description: string, registerNote: [string, string]) => `// plugins/my-plugin/index.mjs
 import { defineTool } from "@deepseek-ai/dsh-tools";
@@ -121,17 +115,28 @@ export function apply(ctx) {
 
 const ZH: SiteCopy = {
   meta: {
-    title: "点点读书 · 个人读书创作发布工作台",
-    description: "点点读书把找书、传书、阅读、划线、问 AI、写作、出图和导出 Obsidian 收进一个桌面应用。前一步留下的划线和想法，直接成为下一步的素材。",
+    title: "点点读书 (diandianreading) · 开源个人读书创作发布工作台（微信读书 / Kindle / AI 伴读 / Obsidian）",
+    description:
+      "点点读书（diandianreading）是一款免费开源（MIT）的跨平台桌面端个人读书、AI 伴读与创作发布工作台（macOS / Windows / Linux）。把搜书、传微信读书与 Kindle、本地双语 EPUB 阅读、跨书问 AI、去 AI 味写作、小红书 3:4 书封配图和无损导出 Obsidian 收进同一张书桌。",
   },
-  nav: { features: "功能", developers: "开发者", faq: "常见问题", download: "下载", langLabel: "切换语言" },
+  nav: {
+    features: "功能",
+    guides: "指南",
+    tools: "工具",
+    compare: "对比",
+    developers: "开发者",
+    faq: "常见问题",
+    download: "下载",
+    langLabel: "切换语言",
+  },
   hero: {
-    eyebrow: "DIANDIAN READING · 点点读书",
+    eyebrow: "DIANDIAN READING · 点点读书 · 开源桌面工作台",
     title: [[{ text: "个人读书" }], [{ text: "创作发布", mark: true }, { text: "工作台" }]],
-    lede: "找书、传书、阅读、划线、问 AI、写作、出图、导出 Obsidian——原本散在六七个工具里的事，点点读书把它们收进一张书桌。前一步留下的划线和想法，直接成为下一步的素材。",
+    lede:
+      "点点读书（diandianreading）是一款免费开源（MIT）的本地优先桌面应用：把找书、传微信读书或 Kindle、本地双语 EPUB 阅读、划线、跨书问 AI、去 AI 味写作、小红书出图与无损导出 Obsidian 收进一张书桌。前一步留下的划线和想法，直接成为下一步的素材。",
     download: "下载桌面版",
     source: "在 GitHub 查看源码",
-    meta: `v${VERSION} · macOS · Windows · Linux · 免费开源（MIT）`,
+    meta: `v${VERSION} · macOS · Windows · Linux · 免费开源（MIT） · 本地 SQLite`,
     dayAlt: "点点读书的搜书页、右侧微信读书和 AI 伴读面板（白天模式）",
     nightAlt: "同一画面的夜读模式",
     lampOff: "拉绳关灯，切换夜读模式",
@@ -169,6 +174,8 @@ const ZH: SiteCopy = {
         ],
         shots: [{ ...IMG.search, alt: "搜书结果：格式和排序筛选、当天剩余下载次数" }],
         layout: "split",
+        guideSlug: "zlibrary-to-weread-kindle",
+        guideCta: "查看搜书与传书指南 →",
       },
       {
         id: "send",
@@ -182,6 +189,8 @@ const ZH: SiteCopy = {
         ],
         shots: [{ ...IMG.send, alt: "微信读书传书通道与 Kindle 邮件推送" }],
         layout: "split",
+        guideSlug: "zlibrary-to-weread-kindle",
+        guideCta: "了解传微信读书与 Kindle 细节 →",
       },
       {
         id: "read",
@@ -198,6 +207,8 @@ const ZH: SiteCopy = {
           { ...IMG.themes, alt: "划词工具条、夜间模式、主题面板与划词翻译" },
         ],
         layout: "wide",
+        guideSlug: "bilingual-epub-reader",
+        guideCta: "查看本地双语 EPUB 阅读指南 →",
       },
       {
         id: "ask",
@@ -211,6 +222,8 @@ const ZH: SiteCopy = {
         ],
         shots: [{ ...IMG.ask, alt: "问点点把《窄门》和你在其他书里的划线做对照" }],
         layout: "split",
+        guideSlug: "weread-to-obsidian",
+        guideCta: "了解跨书检索与知识沉淀工作流 →",
       },
       {
         id: "write",
@@ -224,6 +237,8 @@ const ZH: SiteCopy = {
         ],
         shots: [{ ...IMG.visual, alt: "小红书配图工坊：书封首图版式，自动匹配真实书封" }],
         layout: "split",
+        guideSlug: "ai-reading-writing-xiaohongshu",
+        guideCta: "查看去 AI 味写作与小红书配图指南 →",
       },
       {
         id: "obsidian",
@@ -231,14 +246,23 @@ const ZH: SiteCopy = {
         title: "一键导出到 Obsidian",
         lede: "读过的书，沉淀成你自己的知识库。",
         points: [
-          "划线和想法存在本机 SQLite，支持中英文全文检索；Kindle 和微信读书的划线也能导入进来。",
-          "一本书的笔记或一篇草稿一键导出为 Markdown；你在 Obsidian 里改过的那一篇，会另存一份冲突副本，不会被覆盖。",
+          "划线和想法存在本机 SQLite，支持中英文全文检索；内置微信读书书架/划线增量同步与 Kindle 导入。",
+          "一本书的笔记、书架索引或草稿一键导出为 Markdown；受管区块无损合并保留你的手写双链，非受管改动会另存冲突副本，绝不覆盖。",
           "桌面上的小金毛每天推一条旧划线给你，⌘⇧D 随手摘录剪贴板里的句子。",
         ],
         shots: [{ ...IMG.obsidian, alt: "左边是点点读书的阅读笔记，右边是导出到 Obsidian 的同一本书" }],
         layout: "wide",
+        guideSlug: "weread-to-obsidian",
+        guideCta: "查看微信读书无损导出 Obsidian 完整指南 →",
       },
     ],
+  },
+  guidesShowcase: {
+    eyebrow: "深度场景指南与方案对比",
+    title: "按你的真实阅读场景，直接上手",
+    lede: "每篇指南都包含分步操作、工具对比表与常见问题，帮你快速评估并跑通自己的读书工作流。",
+    allGuides: "浏览全部指南",
+    compareCta: "点点读书 vs 拼装工具链对比",
   },
   dev: {
     eyebrow: "给开发者 · 基于 DeepSeek Harness",
@@ -247,6 +271,7 @@ const ZH: SiteCopy = {
     notePrefix: "出于安全，默认关闭了 shell、workflow 等自带能力，原因见",
     noteSuffix: "。",
     button: "看看 5 个现成插件",
+    guideLink: "阅读插件开发与安全架构指南 →",
     code: pluginCode("告诉模型这个工具做什么", ["最后在 pluginEntries 里登记一行", "（electron/agent/supervisor.ts）"]),
   },
   download: {
@@ -283,26 +308,50 @@ const ZH: SiteCopy = {
         q: "我的数据存在哪里？",
         a: "书库、划线、草稿和修改记录存在你电脑上的 SQLite；阅读画像和写作风格是两份本地文本文件。使用 AI 功能时，相关内容会发送给你自己配置的模型服务，详见 SECURITY.md。",
       },
+      {
+        q: "点点读书和手机上的「点点阅读」「点点穿书」「十点读书」有关系吗？",
+        a: "没有关系。点点读书（diandianreading）是一款免费开源（MIT）的跨平台桌面端个人读书、AI 伴读与 Obsidian 创作工作台，官网为 diandianreading.com，与网文小说或听书 App 无关。",
+      },
       { q: "收费吗？", a: "应用免费，以 MIT 协议开源。模型调用按你自己的服务商计费。" },
     ],
   },
-  footer: { tagline: "点点读书 · 个人读书创作发布工作台", releases: "Releases", security: "安全说明", license: "MIT 协议", linksLabel: "页脚链接" },
+  footer: {
+    tagline: "点点读书 (diandianreading) · 开源个人读书创作发布工作台",
+    guides: "场景指南",
+    compare: "方案对比",
+    llms: "llms.txt",
+    releases: "Releases",
+    security: "安全说明",
+    license: "MIT 协议",
+    linksLabel: "页脚链接",
+  },
 };
 
 const EN: SiteCopy = {
   meta: {
-    title: "点点读书 diandianreading · A personal studio for reading, writing & publishing",
-    description: "点点读书 puts finding books, sending them to your reader, reading, highlighting, asking AI, writing, making images and exporting to Obsidian into one desktop app.",
+    title: "diandianreading (点点读书) · Open-Source Desktop Studio for AI Reading, Bilingual EPUB & Obsidian",
+    description:
+      "diandianreading (点点读书) is a free, MIT-licensed desktop studio (macOS, Windows, Linux) uniting ebook routing to WeRead & Kindle, local bilingual EPUB reading, cross-book AI co-reading, STYLE.md writing, 3:4 book cards, and lossless Obsidian export.",
   },
-  nav: { features: "Features", developers: "Developers", faq: "FAQ", download: "Download", langLabel: "Switch language" },
+  nav: {
+    features: "Features",
+    guides: "Guides",
+    tools: "Tools",
+    compare: "Compare",
+    developers: "Developers",
+    faq: "FAQ",
+    download: "Download",
+    langLabel: "Switch language",
+  },
   hero: {
-    eyebrow: "DIANDIAN READING · 点点读书",
+    eyebrow: "DIANDIAN READING · 点点读书 · OPEN-SOURCE DESKTOP STUDIO",
     title: [[{ text: "A personal studio for" }], [{ text: "reading, " }, { text: "writing & publishing", mark: true }]],
-    lede: "Finding books, sending them to your reader, reading, highlighting, asking AI, writing, making images and exporting to Obsidian used to take six or seven tools. 点点读书 puts them on one desk, so every highlight and thought becomes material for the next step.",
+    lede:
+      "diandianreading (点点读书) is a free, MIT-licensed, local-first desktop app that brings finding books, routing to WeRead or Kindle, bilingual EPUB reading, highlighting, cross-book AI Q&A, voice-preserving writing, book-cover cards, and lossless Obsidian export onto one desk.",
     download: "Download the desktop app",
     source: "View source on GitHub",
     meta: `v${VERSION} · macOS · Windows · Linux · Free, open source (MIT) · Chinese interface`,
-    dayAlt: "点点读书's discover page, the WeRead web reader and the AI companion (day mode)",
+    dayAlt: "diandianreading discover page, WeRead web reader, and AI reading companion (day mode)",
     nightAlt: "The same screen in night-reading mode",
     lampOff: "Pull the cord to turn the lamp off and switch to night reading",
     lampOn: "Pull the cord to turn the lamp on and switch to day mode",
@@ -310,7 +359,7 @@ const EN: SiteCopy = {
     noteNight: "Pull again\nfor the lights →",
   },
   fragments: {
-    eyebrow: "Why 点点读书",
+    eyebrow: "Why diandianreading",
     title: "A book used to pass through six or seven tools.",
     notes: [
       "Hunt for the book on a book-source site",
@@ -339,6 +388,8 @@ const EN: SiteCopy = {
         ],
         shots: [{ ...IMG.search, alt: "Search results with format and sort filters and today's remaining downloads" }],
         layout: "split",
+        guideSlug: "zlibrary-to-weread-kindle",
+        guideCta: "Read book search & routing guide →",
       },
       {
         id: "send",
@@ -352,6 +403,8 @@ const EN: SiteCopy = {
         ],
         shots: [{ ...IMG.send, alt: "WeRead upload channel and Kindle email delivery" }],
         layout: "split",
+        guideSlug: "zlibrary-to-weread-kindle",
+        guideCta: "See WeRead & Kindle setup details →",
       },
       {
         id: "read",
@@ -368,6 +421,8 @@ const EN: SiteCopy = {
           { ...IMG.themes, alt: "Selection toolbar, night mode, theme panel and selection translation" },
         ],
         layout: "wide",
+        guideSlug: "bilingual-epub-reader",
+        guideCta: "Explore the bilingual EPUB reader guide →",
       },
       {
         id: "ask",
@@ -381,6 +436,8 @@ const EN: SiteCopy = {
         ],
         shots: [{ ...IMG.ask, alt: "问点点 comparing 《窄门》 with highlights from your other books" }],
         layout: "split",
+        guideSlug: "weread-to-obsidian",
+        guideCta: "See cross-book search & Obsidian workflow →",
       },
       {
         id: "write",
@@ -394,6 +451,8 @@ const EN: SiteCopy = {
         ],
         shots: [{ ...IMG.visual, alt: "Xiaohongshu image studio: cover layout with the real book cover" }],
         layout: "split",
+        guideSlug: "ai-reading-writing-xiaohongshu",
+        guideCta: "Read STYLE.md writing & visual studio guide →",
       },
       {
         id: "obsidian",
@@ -401,26 +460,36 @@ const EN: SiteCopy = {
         title: "One-click export to Obsidian",
         lede: "Turn what you've read into your own knowledge base.",
         points: [
-          "Highlights and thoughts live in a local SQLite database with Chinese and English full-text search; Kindle and WeRead highlights can be imported too.",
-          "Export a book's notes or a draft as Markdown in one click; if you edited the same note in Obsidian, a conflict copy is written instead of overwriting it.",
+          "Highlights and thoughts live in a local SQLite database with Chinese and English full-text search; sync WeRead shelves/highlights and import Kindle clippings too.",
+          "Export book notes, a Bookshelf Index, or drafts as Markdown in one click; lossless managed-block merging preserves your handwritten wikilinks, with conflict copies instead of silent overwrites.",
           "The desktop golden retriever brings back one old highlight a day, and ⌘⇧D captures whatever sentence is on your clipboard.",
         ],
-        shots: [{ ...IMG.obsidian, alt: "Reading notes in 点点读书 (left) and the same book exported to Obsidian (right)" }],
+        shots: [{ ...IMG.obsidian, alt: "Reading notes in diandianreading (left) and the same book exported to Obsidian (right)" }],
         layout: "wide",
+        guideSlug: "weread-to-obsidian",
+        guideCta: "Read lossless WeRead & Kindle to Obsidian guide →",
       },
     ],
+  },
+  guidesShowcase: {
+    eyebrow: "WORKFLOW GUIDES & COMPARISONS",
+    title: "Deep guides for every step of your reading stack",
+    lede: "Explore concrete walkthroughs, side-by-side comparison tables, and security architecture docs grounded in the real desktop app.",
+    allGuides: "Browse all guides",
+    compareCta: "Compare vs DIY reading stacks",
   },
   dev: {
     eyebrow: "For developers · built on DeepSeek Harness",
     title: "Compatible with Harness plugins",
-    lede: "点点读书's AI features are native Harness plugins. Write one in the same format and register it with one line to load it.",
+    lede: "diandianreading's AI features are native Harness plugins. Write one in the same format and register it with one line to load it.",
     notePrefix: "For safety, built-in capabilities such as shell and workflow are off by default; see",
     noteSuffix: " for why.",
     button: "See the 5 built-in plugins",
+    guideLink: "Read plugin development & security guide →",
     code: pluginCode("Tell the model what this tool does", ["Then register it with one line in pluginEntries", "(electron/agent/supervisor.ts)"]),
   },
   download: {
-    title: "Download 点点读书",
+    title: "Download diandianreading",
     meta: `v${VERSION} · Pre-release`,
     recommended: "For this device",
     fallback: "Download from GitHub",
@@ -443,7 +512,7 @@ const EN: SiteCopy = {
       },
       {
         q: "Is the app in English?",
-        a: "Not yet: the interface is in Chinese. The local reader translates books both ways between Chinese and English.",
+        a: "Not yet: the interface is in Chinese. The local reader translates books both ways between Chinese and English, and SQLite FTS5 search, AI Q&A, and Obsidian export work cleanly with English content.",
       },
       {
         q: "Which computers are supported?",
@@ -457,10 +526,23 @@ const EN: SiteCopy = {
         q: "Where is my data stored?",
         a: "Your library, highlights, drafts and revision history are in SQLite on your computer; your reading profile and writing style are two local text files. When you use AI features, the relevant content is sent to the model provider you configured; see SECURITY.md.",
       },
+      {
+        q: "How is diandianreading (点点读书) different from similarly named Chinese mobile apps?",
+        a: "diandianreading is an independent, free, MIT-licensed desktop studio for reading, AI co-reading, writing, and Obsidian knowledge management at diandianreading.com. It is unrelated to mobile web-novel or audio-summary apps.",
+      },
       { q: "Does it cost anything?", a: "The app is free and open source under the MIT License. Model usage is billed by your own provider." },
     ],
   },
-  footer: { tagline: "点点读书 · A personal studio for reading, writing & publishing", releases: "Releases", security: "Security", license: "MIT License", linksLabel: "Footer links" },
+  footer: {
+    tagline: "diandianreading (点点读书) · Open-source personal studio for reading, writing & publishing",
+    guides: "Guides",
+    compare: "Compare",
+    llms: "llms.txt",
+    releases: "Releases",
+    security: "Security",
+    license: "MIT License",
+    linksLabel: "Footer links",
+  },
 };
 
 export const COPY: Record<Lang, SiteCopy> = { zh: ZH, en: EN };

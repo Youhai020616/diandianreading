@@ -7,8 +7,8 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
 // The site reuses the app's own pieces instead of copying them: the pull-cord lamp from src/ and the
 // README screenshots from docs/screenshots. `dedupe` keeps those files on the site's single React copy.
-export default defineConfig({
-  base: "./",
+export default defineConfig(({ isSsrBuild }) => ({
+  base: "/",
   // imagetools turns `?w=…&format=webp` imports into resized WebP files at build time.
   plugins: [react(), imagetools()],
   resolve: {
@@ -19,6 +19,17 @@ export default defineConfig({
     },
     dedupe: ["react", "react-dom"],
   },
+  build: isSsrBuild
+    ? undefined
+    : {
+        rolldownOptions: {
+          output: {
+            codeSplitting: {
+              groups: [{ name: "react-vendor", test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/ }],
+            },
+          },
+        },
+      },
   server: { port: 5180, strictPort: true, fs: { allow: [repoRoot] } },
   preview: { port: 5181, strictPort: true },
-});
+}));
