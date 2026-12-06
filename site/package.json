@@ -6,9 +6,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && tsc -p tsconfig.node.json && vite build",
+    "build": "tsc --noEmit && tsc -p tsconfig.node.json && vite build && vite build --ssr src/entry-server.tsx --outDir .ssr-tmp && node scripts/prerender.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json",
+    "verify:seo": "node scripts/verify-seo.mjs",
+    "check": "pnpm typecheck && pnpm build && pnpm run verify:seo"
   },
   "dependencies": {
     "lxgw-wenkai-webfont": "1.7.0",

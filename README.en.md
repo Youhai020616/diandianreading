@@ -1,10 +1,18 @@
 <div align="center">
   <img src="build/icons/256x256.png" width="108" height="108" alt="diandianreading Logo" />
   <h1>diandianreading · 点点读书</h1>
-  <p><strong>A personal desktop studio for reading, writing and publishing.</strong></p>
-  <p>Bring book discovery, dual-engine co-reading, an AI reading companion, FTS5 highlight synthesis, anti-cliché writing, Xiaohongshu 3D book visuals, and Obsidian knowledge export onto one calm desk.</p>
+  <p><strong>An open-source, local-first desktop studio for reading, AI co-reading, writing, and Obsidian publishing (macOS · Windows · Linux · MIT).</strong></p>
+  <p>Bring book discovery, WeRead/Kindle routing, dual-engine bilingual EPUB reading, SQLite FTS5 cross-book AI synthesis, authentic STYLE.md writing, 3:4 book cards, and lossless Obsidian export onto one calm desk.</p>
   <p>
-    <a href="./README.md">简体中文</a> · <strong>English</strong> · <a href="./SECURITY.md">Security Policy</a>
+    <a href="https://diandianreading.com/en/">Website</a> ·
+    <a href="https://diandianreading.com/en/download/">Download</a> ·
+    <a href="https://diandianreading.com/en/guides/">Guides</a> ·
+    <a href="https://diandianreading.com/en/tools/">Free Tools</a> ·
+    <a href="https://diandianreading.com/en/compare/">Compare</a> ·
+    <a href="https://diandianreading.com/en/ai-info/">AI Fact Sheet</a> ·
+    <a href="./README.md">简体中文</a> ·
+    <strong>English</strong> ·
+    <a href="./SECURITY.md">Security</a>
   </p>
 </div>
 
@@ -101,9 +109,19 @@ flowchart LR
 - When the piece is done, generate 3:4 Xiaohongshu images (1080×1440, four layouts, five color themes, real book covers matched automatically), or copy it as rich text with headings, quotes and lists and paste it into Xiaohongshu's long-post editor or the WeChat Official Accounts dashboard, both available in the right-hand browser. The library can also produce a monthly reading poster.
 
 ### 6. One-click Obsidian export for a personal reading knowledge base
-- Highlights and thoughts live in a local SQLite database with Chinese and English full-text search. Kindle `My Clippings.txt` files and WeRead highlights can be imported too, without duplicates.
-- After choosing an Obsidian vault, export a book's notes or a draft as Markdown in one click. Renames and moves inside Obsidian are tracked; if you edited the same note by hand in Obsidian, a `.diandian-conflict.md` copy is written instead of overwriting your changes.
+- Highlights and thoughts live in a local SQLite database with Chinese and English full-text search. Sync WeRead shelves and highlights incrementally or import Kindle `My Clippings.txt` without duplicates.
+- After choosing an Obsidian vault, export book notes, a Bookshelf Index, or drafts as Markdown in one click. Lossless managed-block merging (`<!-- diandian:start -->` … `<!-- diandian:end -->`) preserves your handwritten notes and wikilinks while `diandian_id` tracks renames and moves; unmanaged edits spawn a safe `.diandian-conflict.md` copy instead of silent overwrites.
 - The desktop golden retriever brings back one old highlight a day, and `⌘⇧D` captures whatever sentence is on your clipboard.
+
+### Workflow Guides & Comparison
+- [Sync WeRead & Kindle Highlights to Obsidian Losslessly](https://diandianreading.com/en/guides/weread-to-obsidian/)
+- [Find Ebooks and Send Them to WeRead or Kindle Without a CLI](https://diandianreading.com/en/guides/zlibrary-to-weread-kindle/)
+- [Open-Source Local Bilingual EPUB Reader (DeepL / LLM Cached)](https://diandianreading.com/en/guides/bilingual-epub-reader/)
+- [Turn Reading Highlights into Authentic Reviews & 3:4 Book Cards](https://diandianreading.com/en/guides/ai-reading-writing-xiaohongshu/)
+- [DeepSeek Harness Plugins & Defense-in-Depth AI Security in Electron](https://diandianreading.com/en/guides/deepseek-harness-plugins/)
+- [Compare diandianreading vs obsidian-weread-plugin, Readwise, Calibre, zlib CLI & Koodo Reader](https://diandianreading.com/en/compare/)
+- [2026 Benchmark: Reading-to-Obsidian & Local-First AI Reading Tools](https://diandianreading.com/en/research/reading-to-obsidian-2026/)
+- Free offline browser tools: [Kindle to Obsidian Converter](https://diandianreading.com/en/tools/kindle-to-obsidian/) · [WeRead Note Formatter](https://diandianreading.com/en/tools/weread-to-obsidian-formatter/) · [AI Cliché Checker & `STYLE.md` Generator](https://diandianreading.com/en/tools/ai-tone-checker/)
 
 ### 7. Built on DeepSeek Harness, compatible with Harness plugins
 - The AI companion runs on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), with DeepSeek or any OpenAI-compatible model.

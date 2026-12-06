@@ -1,10 +1,18 @@
 <div align="center">
   <img src="build/icons/256x256.png" width="108" height="108" alt="点点读书 Logo" />
   <h1>点点读书 · diandianreading</h1>
-  <p><strong>个人读书创作发布工作台</strong></p>
-  <p>把「找书 · 双引擎沉浸共读 · AI 伴读 · 划线碰撞 · 去 AI 味写作 · 小红书视觉出图 · Obsidian 知识沉淀」收进同一张书桌。</p>
+  <p><strong>开源跨平台桌面端个人读书、AI 伴读与创作发布工作台（macOS · Windows · Linux · MIT）</strong></p>
+  <p>把「找书 · 传微信读书/Kindle · 双引擎沉浸共读 · AI 伴读 · 划线碰撞 · 去 AI 味写作 · 小红书视觉出图 · 无损导出 Obsidian」收进同一张书桌。</p>
   <p>
-    <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="./SECURITY.md">安全策略 (SECURITY)</a>
+    <a href="https://diandianreading.com/">官网</a> ·
+    <a href="https://diandianreading.com/download/">下载安装包</a> ·
+    <a href="https://diandianreading.com/guides/">场景指南</a> ·
+    <a href="https://diandianreading.com/tools/">免费在线工具</a> ·
+    <a href="https://diandianreading.com/compare/">方案对比</a> ·
+    <a href="https://diandianreading.com/ai-info/">AI 事实页</a> ·
+    <strong>简体中文</strong> ·
+    <a href="./README.en.md">English</a> ·
+    <a href="./SECURITY.md">安全策略</a>
   </p>
 </div>
 
@@ -101,9 +109,20 @@ flowchart LR
 - 定稿后可生成小红书 3:4 配图（1080×1440，4 种版式、5 套配色，自动匹配真实书封），或复制带标题、引用、列表格式的富文本，在右侧内置浏览器打开的小红书「写长文」或公众号后台粘贴发布。书库还能生成月度阅读海报。
 
 ### 6. 一键导出到 Obsidian，搭建个人读书知识库
-- 划线和想法存在本机 SQLite，支持中英文全文检索；Kindle 的 `My Clippings.txt` 和微信读书的划线也能导入进来，自动去重。
-- 选好 Obsidian 笔记库后，一本书的笔记或一篇草稿可一键导出为 Markdown。在 Obsidian 里改名、移动目录都能跟踪到；如果你在 Obsidian 里手动改过同一篇，会另存一份 `.diandian-conflict.md`，不会覆盖你的修改。
+- 划线和想法存在本机 SQLite，支持中英文全文检索；内置微信读书书架/划线增量同步，Kindle 的 `My Clippings.txt` 也能导入进来，自动去重。
+- 选好 Obsidian 笔记库后，一本书的笔记、书架总览索引或草稿可一键导出为 Markdown。支持 `<!-- diandian:start -->` 受管区块无损合并与 `diandian_id` 改名/移动追踪；如果历史文件存在非受管手工改动，会另存一份 `.diandian-conflict.md`，永不覆盖你的手稿。
 - 桌面上的小金毛每天推一条旧划线给你，`⌘⇧D` 可随手摘录剪贴板里的句子。
+
+### 场景指南与方案对比
+想按具体需求快速上手或评估选型，可以直接看官网的专题文档：
+- [微信读书同步划线并无损导出 Obsidian 完整指南](https://diandianreading.com/guides/weread-to-obsidian/)
+- [搜书并一键传微信读书或 Kindle（免命令行桌面端方案）](https://diandianreading.com/guides/zlibrary-to-weread-kindle/)
+- [开源本地 EPUB 中英双语对照阅读器（DeepL / 大模型逐段缓存）](https://diandianreading.com/guides/bilingual-epub-reader/)
+- [从读书笔记到去 AI 味书评与小红书 3:4 书封配图工作流](https://diandianreading.com/guides/ai-reading-writing-xiaohongshu/)
+- [DeepSeek Harness 插件开发与本地安全边界解析](https://diandianreading.com/guides/deepseek-harness-plugins/)
+- [方案对比：点点读书 vs 微信读书插件、Readwise、Calibre、zlib CLI 与 Koodo Reader](https://diandianreading.com/compare/)
+- [2026 个人阅读到 Obsidian 与本地 AI 伴读工具实测基准研究](https://diandianreading.com/research/reading-to-obsidian-2026/)
+- 免费零上传在线小工具：[Kindle `My Clippings.txt` 转 Obsidian](https://diandianreading.com/tools/kindle-to-obsidian/) · [微信读书笔记格式化器](https://diandianreading.com/tools/weread-to-obsidian-formatter/) · [去 AI 味书评体检 & `STYLE.md` 生成器](https://diandianreading.com/tools/ai-tone-checker/)
 
 ### 7. 基于 DeepSeek Harness，兼容 Harness 插件生态
 - AI 助手运行在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 上，模型可接 DeepSeek 或任意 OpenAI 兼容接口。

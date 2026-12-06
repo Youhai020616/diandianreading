@@ -19,6 +19,7 @@ release/
 vendor/
 *.tsbuildinfo
 .vite/
+.ssr-tmp/
 
 # Local runtime state, caches, and logs
 *.log

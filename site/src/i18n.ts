@@ -1,30 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
-
 export type Lang = "zh" | "en";
+
 const KEY = "diandian-site-lang";
 
-/** `?lang=en|zh` wins (shareable links), then the last choice, then the browser's language. */
-function initialLang(): Lang {
-  const param = new URLSearchParams(window.location.search).get("lang");
-  if (param === "en" || param === "zh") return param;
-  const saved = window.localStorage.getItem(KEY);
-  if (saved === "en" || saved === "zh") return saved;
-  return (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
+export function saveLangPreference(lang: Lang) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(KEY, lang);
+  } catch {
+    // Ignore storage errors in private browsing modes.
+  }
 }
 
-export function useLang(meta: Record<Lang, { title: string; description: string }>) {
-  const [lang, setLang] = useState<Lang>(initialLang);
-
-  useEffect(() => {
-    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
-    document.title = meta[lang].title;
-    document.querySelector('meta[name="description"]')?.setAttribute("content", meta[lang].description);
-  }, [lang, meta]);
-
-  const choose = useCallback((next: Lang) => {
-    setLang(next);
-    window.localStorage.setItem(KEY, next);
-  }, []);
-
-  return { lang, choose };
+/** Legacy query param compatibility (`/?lang=en#download` -> `/en/#download`). */
+export function resolveLegacyLangQuery(search: string): Lang | null {
+  const param = new URLSearchParams(search).get("lang");
+  if (param === "en" || param === "zh") return param;
+  return null;
 }
