@@ -3,6 +3,7 @@ import { COPY, INSTALLERS, RELEASES_URL } from "../content";
 import type { Lang } from "../i18n";
 import { detectInstallerDevice, type InstallerDevice } from "../installerDevice";
 import { APP_ICON } from "../media";
+import { PRIVACY_COPY, PRIVACY_UPDATED_AT } from "../privacy";
 import { RESEARCH_COPY } from "../research";
 import { routePath } from "../routes";
 import { ABOUT_COPY, CHANGELOG_COPY, DOWNLOAD_PAGE_COPY, SECURITY_COPY, TRUST_LINKS } from "../trustPages";
@@ -178,6 +179,43 @@ export function ResearchPage({ lang }: { lang: Lang }) {
           </div>
         </div>
       </section>
+    </article>
+  );
+}
+
+export function PrivacyPage({ lang }: { lang: Lang }) {
+  const copy = PRIVACY_COPY[lang];
+  const zh = lang === "zh";
+
+  return (
+    <article className="subpage">
+      <header className="subpage-hero">
+        <div className="wrap article-wrap">
+          <nav className="breadcrumb" aria-label={zh ? "面包屑导航" : "Breadcrumb"}>
+            <a href={routePath({ kind: "home", lang })}>{zh ? "首页" : "Home"}</a>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page">{copy.title}</span>
+          </nav>
+          <h1 className="h1 subpage-title">{copy.title}</h1>
+          <p className="lede">{copy.lede}</p>
+          <p className="meta">{zh ? "更新于" : "Last updated"} <time dateTime={PRIVACY_UPDATED_AT}>{PRIVACY_UPDATED_AT}</time></p>
+        </div>
+      </header>
+      <div className="section">
+        <div className="wrap article-wrap article-sections">
+          {copy.sections.map(({ title, paragraphs, link }) => (
+            <section key={title}>
+              <h2 className="h3">{title}</h2>
+              {paragraphs.map((text) => <p className="article-paragraph" key={text}>{text}</p>)}
+              {link && (
+                <p className="article-paragraph">
+                  <a className="guide-card-link" href={link.href} rel="noreferrer">{link.label} →</a>
+                </p>
+              )}
+            </section>
+          ))}
+        </div>
+      </div>
     </article>
   );
 }

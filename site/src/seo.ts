@@ -3,6 +3,7 @@ import { COMPARISONS_BY_LANG, getComparison } from "./comparisons";
 import { COPY } from "./content";
 import { GUIDES_BY_LANG, GUIDES_INDEX_COPY, getGuide } from "./guides";
 import type { Lang } from "./i18n";
+import { PRIVACY_COPY, PRIVACY_UPDATED_AT } from "./privacy";
 import { RESEARCH_COPY } from "./research";
 import { ALL_ROUTES, routeMarkdownUrl, routeUrl, routeWithLang, type SiteRoute } from "./routes";
 import {
@@ -562,6 +563,38 @@ export function buildPageSeo(route: SiteRoute): PageSeo {
       };
     }
 
+    case "privacy": {
+      const privacy = PRIVACY_COPY[lang];
+      return {
+        ...base,
+        title: privacy.metaTitle,
+        description: privacy.lede,
+        keywords: lang === "zh" ? ["点点读书隐私政策", "Google 登录"] : ["diandianreading privacy policy", "Google sign-in"],
+        dateModified: PRIVACY_UPDATED_AT,
+        ogType: "website",
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@graph": [
+            buildOrganizationSchema(),
+            buildWebsiteSchema(lang),
+            buildBreadcrumbSchema([
+              { name: homeLabel, url: homeUrl },
+              { name: privacy.title, url: canonicalUrl },
+            ]),
+            {
+              "@type": "WebPage",
+              url: canonicalUrl,
+              name: privacy.metaTitle,
+              description: privacy.lede,
+              inLanguage: htmlLang,
+              dateModified: PRIVACY_UPDATED_AT,
+              isPartOf: { "@id": WEBSITE_ID },
+            },
+          ],
+        },
+      };
+    }
+
     case "security": {
       const sec = SECURITY_COPY[lang];
       return {
@@ -780,6 +813,7 @@ function priorityForRoute(route: SiteRoute): string {
     case "guides-index":
     case "tools-index":
     case "security":
+    case "privacy":
     case "changelog":
     case "about":
       return "0.8";
@@ -794,7 +828,7 @@ export function buildSitemapXml(): string {
     return [
       "  <url>",
       `    <loc>${loc}</loc>`,
-      `    <lastmod>${SITE_UPDATED_AT}</lastmod>`,
+      `    <lastmod>${route.kind === "privacy" ? PRIVACY_UPDATED_AT : SITE_UPDATED_AT}</lastmod>`,
       `    <priority>${priorityForRoute(route)}</priority>`,
       `    <xhtml:link rel="alternate" hreflang="zh-CN" href="${zhHref}" />`,
       `    <xhtml:link rel="alternate" hreflang="en" href="${enHref}" />`,

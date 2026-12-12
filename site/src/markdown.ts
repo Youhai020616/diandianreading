@@ -2,9 +2,10 @@ import { COMPARE_COPY } from "./compare";
 import { COMPARISONS_BY_LANG, getComparison } from "./comparisons";
 import { COPY, INSTALLERS, RELEASES_URL, REPO, SECURITY_URL, VERSION } from "./content";
 import { GUIDES_BY_LANG, GUIDES_INDEX_COPY, getGuide } from "./guides";
+import { PRIVACY_COPY, PRIVACY_UPDATED_AT } from "./privacy";
 import { RESEARCH_COPY } from "./research";
 import { routeMarkdownUrl, routeUrl, type SiteRoute } from "./routes";
-import { SITE_BRAND_PAIR, SITE_UPDATED_AT } from "./siteConfig";
+import { SITE_BRAND_PAIR, SITE_ORIGIN, SITE_UPDATED_AT } from "./siteConfig";
 import { TOOLS_BY_LANG, TOOLS_INDEX_COPY, getTool } from "./toolsData";
 import { ABOUT_COPY, AI_INFO_COPY, CHANGELOG_COPY, DOWNLOAD_PAGE_COPY, SECURITY_COPY } from "./trustPages";
 
@@ -231,6 +232,24 @@ export function renderRouteMarkdown(route: SiteRoute): string {
         "",
         "## FAQ",
         ...a.faqs.flatMap((f) => [`### ${f.q}`, f.a, ""]),
+      ].join("\n");
+    }
+
+    case "privacy": {
+      const copy = PRIVACY_COPY[lang];
+      return [
+        `# ${copy.metaTitle}`,
+        "",
+        `[${routeUrl(route)}](${routeUrl(route)}) · ${PRIVACY_UPDATED_AT}`,
+        "",
+        copy.lede,
+        "",
+        ...copy.sections.flatMap(({ title, paragraphs, link }) => [
+          `## ${title}`,
+          "",
+          ...paragraphs.flatMap((text) => [text, ""]),
+          ...(link ? [`[${link.label}](${new URL(link.href, SITE_ORIGIN)})`, ""] : []),
+        ]),
       ].join("\n");
     }
 
