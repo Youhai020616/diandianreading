@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { api, ApiError } from "../src/account/api.ts";
 import {
-  accountPage, accountPaths, desktopCallback, googleAuthorization, googleSignInFailed, intentHref, readIntent,
+  accountPage, accountPaths, accountSection, desktopCallback, googleAuthorization, googleSignInFailed, intentHref, readIntent,
 } from "../src/account/routes.ts";
 
 const request = "A_-".repeat(14) + "z";
@@ -10,14 +10,23 @@ const state = "a".repeat(43);
 const code = "b".repeat(43);
 const google = "https://abcdefghij1234567890.supabase.co/auth/v1/authorize?provider=google";
 
-test("only the six account shells and their static aliases are recognized", () => {
+test("only the five account shells and their static aliases are recognized", () => {
   for (const [page, path] of Object.entries(accountPaths)) {
     assert.equal(accountPage(path), page);
     assert.equal(accountPage(path.slice(0, -1)), page);
     assert.equal(accountPage(path + "index.html"), page);
   }
-  for (const path of ["/", "/account//", "/account/unknown", "/v1/web/session/", "/admin/", "/market/"]) {
+  for (const path of ["/", "/account//", "/account/unknown", "/v1/web/session/", "/admin/", "/market/", "/creator/", "/creator", "/creator/index.html"]) {
     assert.equal(accountPage(path), undefined);
+  }
+});
+
+test("only signed-in account sections participate in sidebar history", () => {
+  assert.deepEqual(Object.values(accountPaths).map(accountSection), [undefined, undefined, "account", "devices", "wallet"]);
+  assert.equal(accountSection("/account/devices/index.html"), "devices");
+  assert.equal(accountSection("/account/wallet"), "wallet");
+  for (const path of ["/login", "/authorize/index.html", "/creator/", "/account/unknown/", "//example.invalid/"]) {
+    assert.equal(accountSection(path), undefined);
   }
 });
 
@@ -32,7 +41,7 @@ test("sign-in preserves only a known destination and a single well-formed author
     assert.deepEqual(next, intent);
     assert.equal(intentHref(next, "zh"), path + (page === "authorize" ? "?request=" + request : ""));
   }
-  for (const query of ["next=https://example.invalid", "next=//example.invalid", "next=__proto__", "next=wallet&next=devices", "redirect=/other", "next=login"]) {
+  for (const query of ["next=creator", "next=https://example.invalid", "next=//example.invalid", "next=__proto__", "next=wallet&next=devices", "redirect=/other", "next=login"]) {
     assert.equal(intentHref(readIntent("login", new URLSearchParams(query)), "zh"), "/account/");
   }
   for (const query of ["", "request=", "request=" + request.slice(1), "request=" + request + "x",
@@ -138,7 +147,6 @@ test("the web client isolates the session, disables caching and redirects, and s
   await api.devices(signal);
   await api.revoke("sample", "fake");
   await api.wallet(signal, "next&entry=1");
-  await api.submissions(signal);
   await api.logout("fake");
   await api.providers(signal);
   const returnTo = intentHref(readIntent("login", new URLSearchParams({ next: "authorize", request, lang: "en" })));
@@ -146,7 +154,7 @@ test("the web client isolates the session, disables caching and redirects, and s
   assert.deepEqual(calls.map(call => call.path), [
     "/v1/web/code/", "/v1/web/verify/", "/v1/web/authorize/?request=" + request, "/v1/web/authorize/",
     "/v1/web/devices/", "/v1/web/devices/revoke/", "/v1/web/wallet/?cursor=next%26entry%3D1",
-    "/v1/web/submissions/", "/v1/web/logout/", "/v1/web/providers/", "/v1/web/google/start/",
+    "/v1/web/logout/", "/v1/web/providers/", "/v1/web/google/start/",
   ]);
   for (const call of calls) {
     assert.equal(call.mode, "same-origin");
@@ -174,7 +182,7 @@ test("only a session 401 means signed out", async t => {
   fetch.mock.mockImplementation(async () => Response.json({}, { status: 503 }));
   await assert.rejects(api.session(signal), error => error instanceof ApiError && error.status === 503);
   fetch.mock.mockImplementation(async () => Response.json({ user: {} }));
-  for (const load of [api.session, api.devices, api.wallet, api.submissions]) {
+  for (const load of [api.session, api.devices, api.wallet]) {
     await assert.rejects(load(signal), error => error instanceof ApiError && error.status === 502);
   }
 });

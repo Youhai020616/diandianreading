@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import type { Lang } from "../i18n";
-import { accountHref } from "../account/routes";
 import { routePath } from "../routes";
 import { SITE_ORIGIN } from "../siteConfig";
 import "./market.css";
@@ -164,7 +163,6 @@ export function MarketPage({ lang, roomId }: { lang: Lang; roomId?: string }) {
       <button disabled={status === "loading"} type="button" onClick={refresh}>
         {zh ? status === "error" ? "重试" : "刷新" : status === "error" ? "Retry" : "Refresh"}
       </button>
-      <a href={accountHref("creator", lang)} rel="nofollow">{zh ? "我的投稿" : "My submissions"} →</a>
     </div>
     {roomId && item && <RoomDetail room={item} lang={lang} />}
     {data && !roomId && found.length > 0 && <div className="mk-cards">

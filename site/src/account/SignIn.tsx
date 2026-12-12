@@ -51,7 +51,7 @@ function signInCopy(intent: Intent, lang: Lang, sent: boolean) {
   if (sent) return zh ? "验证码已发送，请尽快输入。请勿与他人分享。" : "We sent you a code. Enter it below and keep it private.";
   if (intent.page === "authorize") return zh ? "登录后，请核对账号和设备，再决定是否允许桌面端登录。"
     : "After signing in, review the account and device before authorizing desktop access.";
-  const sections = { account: "account", devices: "devices", wallet: "wallet", creator: "submissions" };
+  const sections = { account: "account", devices: "devices", wallet: "wallet" };
   return zh ? "登录后将前往" + titles[intent.page].zh + "。" : "Sign in to view your " + sections[intent.page] + ".";
 }
 

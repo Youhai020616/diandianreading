@@ -74,11 +74,14 @@ function forwardedHeaders(request: Request, secret: string, cookieName?: string)
 }
 
 function localRedirect(path: string, status: number, target: string) {
-  if (path === "/admin") return status === 308 && target === "/admin/";
-  if (path !== "/v1/web/google/callback" || status !== 303) return false;
-  return /^\/(?:account(?:\/(?:devices|wallet))?|creator)\/$/.test(target)
+  if (path === "/admin" && status === 308 && target === "/admin/") return target;
+  if (path !== "/v1/web/google/callback" || status !== 303) return;
+  // A sign-in started before the submissions page was retired may still return here.
+  if (target === "/creator/") return "/account/";
+  if (target === "/login/?error=google&next=creator") return "/login/?error=google";
+  if (/^\/account(?:\/(?:devices|wallet))?\/$/.test(target)
     || /^\/authorize\/\?request=[\w-]{43}$/.test(target)
-    || /^\/login\/\?error=google(?:&next=(?:devices|wallet|creator|authorize&request=[\w-]{43}))?$/.test(target);
+    || /^\/login\/\?error=google(?:&next=(?:devices|wallet|authorize&request=[\w-]{43}))?$/.test(target)) return target;
 }
 
 function replyHeaders(response: Response, path: string) {
@@ -88,8 +91,8 @@ function replyHeaders(response: Response, path: string) {
   // Never follow an upstream redirect with the gateway secret. Expose only local
   // destinations for the OAuth callback and the administration root.
   if (response.status >= 300 && response.status < 400 && response.status !== 304) {
-    const location = response.headers.get("location");
-    if (!location || !localRedirect(path, response.status, location)) return;
+    const location = localRedirect(path, response.status, response.headers.get("location") ?? "");
+    if (!location) return;
     headers.set("location", location);
   }
 

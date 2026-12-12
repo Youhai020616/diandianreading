@@ -183,9 +183,9 @@ pnpm dist:linux  # Linux x64
 
 You can read local books, use built-in study rooms, and bring your own API key (BYOK) for AI co-reading without a diandianreading account. In BYOK mode, the app sends your questions and relevant context directly to the model endpoint you configure.
 
-In a development setup connected to the account service, click **登录点点** in the sidebar. Confirm the account in your system browser to return to the app, or choose email verification in the app. The website lets you view your balance, submissions and signed-in devices. Signing out of the desktop app leaves your web session active.
+In a development setup connected to the account service, click **登录点点** in the sidebar. Confirm the account in your system browser to return to the app. The website shows your balance and signed-in devices. Track room submissions in the desktop app. Signing out of the desktop app leaves your web session active.
 
-The development version includes client code for optional accounts, a [study room store](./docs/room-market/README.md), and hosted AI. These services have yet to launch publicly, and the v2.0.0-beta.6 release does not include these features. Authors can create and validate rooms locally using the [room package specification](./docs/room-market/architecture.md) (in Chinese). See [SECURITY.md](./SECURITY.md) for details on what the app sends when you submit a room or ask the hosted AI a question.
+The development version includes client code for optional accounts, a [study room store](./docs/room-market/README.md), and hosted AI. Google sign-in and the room catalog are live on the website. Hosted AI requires an invitation. The v2.0.0-beta.6 release does not include these features. Authors can create and validate rooms locally using the [room package specification](./docs/room-market/architecture.md) (in Chinese). See [SECURITY.md](./SECURITY.md) for details on what the app sends when you submit a room or ask the hosted AI a question.
 
 ### Keyboard Shortcuts
 

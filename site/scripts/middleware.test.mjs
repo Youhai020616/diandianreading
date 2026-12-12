@@ -100,6 +100,19 @@ test("OAuth accepts a cross-site navigation and preserves both Set-Cookie fields
   assert.equal((await middleware(request("/v1/web/google/callback/"))).headers.get("location"), headers.get("location"));
 });
 
+test("pending Google sign-ins targeting the retired page finish at the account or retry login", async () => {
+  for (const [location, destination] of [
+    ["/creator/", "/account/"],
+    ["/login/?error=google&next=creator", "/login/?error=google"],
+  ]) {
+    fetch.mock.mockImplementation(async () => new Response(null, { status: 303, headers: { location } }));
+    const res = await middleware(request("/v1/web/google/callback/"));
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("location"), destination);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+  }
+});
+
 test("each sign-in endpoint can only issue its own host-scoped cookie", async () => {
   const cookies = [google + "; Secure; Path=/", reader + "; Secure; Path=/v1/web/", staff + "; Secure; Path=/admin/"];
   fetch.mock.mockImplementation(async () =>
@@ -164,7 +177,8 @@ test("preview requires an isolated HTTPS pair, and missing or weak secrets fail 
 
 test("upstream redirects cannot send credentials away, and upstream errors stay private", async () => {
   for (const location of ["//example.invalid/", "https://example.invalid/", "/other/", "/login/\\example.invalid",
-    "/account/?code=private", "/login/?error=google&token=private"]) {
+    "/account/?code=private", "/login/?error=google&token=private",
+    "/creator/?code=private", "/login/?error=google&next=creator&token=private"]) {
     fetch.mock.mockImplementation(async () => new Response(null, { status: 303, headers: { location, "set-cookie": google } }));
     const response = await middleware(request("/v1/web/google/callback/"));
     assert.equal(response.status, 502);
