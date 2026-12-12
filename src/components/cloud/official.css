@@ -1,0 +1,179 @@
+.dd-ai-mode,
+.dd-official,
+.dd-beans {
+  font: 13px/1.6 var(--font-editorial);
+  color: var(--ink);
+  -webkit-app-region: no-drag;
+}
+.dd-ai-mode {
+  display: flex;
+  gap: 3px;
+  align-self: center;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--canvas-subtle);
+  border: 1px solid var(--border);
+  margin: 10px auto 0;
+}
+.dd-ai-mode button,
+.dd-official button,
+.dd-bean-line button {
+  border: 0;
+  background: transparent;
+  padding: 5px 12px;
+  border-radius: 8px;
+  color: var(--ink-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.dd-ai-mode button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 6px #2d4e7a1c;
+  font-weight: 600;
+}
+.dd-ai-mode button:disabled,
+.dd-official button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dd-official {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.dd-official-title,
+.dd-official-row,
+.dd-beans-head,
+.dd-bean-line button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dd-official-title {
+  font-size: 17px;
+  font-weight: 650;
+}
+.dd-official-title svg,
+.dd-official-row button {
+  color: var(--accent);
+}
+.dd-official-row,
+.dd-beans-head,
+.dd-bean-line button {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.dd-official-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+}
+.dd-official .dd-send {
+  background: var(--accent);
+  color: white;
+  padding: 8px 14px;
+  border-radius: 10px;
+}
+.dd-official p,
+.dd-beans small,
+.dd-receipt small {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.dd-official p {
+  margin: 5px 0;
+}
+.dd-official [role="alert"] {
+  color: #ba5954;
+}
+.dd-official-prompt,
+.dd-beans-head,
+.dd-receipt {
+  border-radius: 13px;
+  padding: 13px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+.dd-official-composer {
+  margin-top: auto;
+}
+.dd-official textarea,
+.dd-official input {
+  box-sizing: border-box;
+  color: inherit;
+  font: inherit;
+  background: var(--canvas-subtle);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  padding: 10px;
+}
+.dd-official input {
+  width: 74px;
+  padding: 6px 8px;
+}
+.dd-official textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 100px;
+  margin: 10px 0;
+}
+.dd-official-answer,
+.dd-receipt {
+  white-space: pre-wrap;
+  user-select: text;
+  line-height: 1.75;
+}
+.dd-official-answer strong,
+.dd-receipt strong {
+  display: block;
+  margin-bottom: 6px;
+}
+.dd-receipt {
+  margin: 12px 0;
+  background: var(--canvas-subtle);
+  border-color: var(--border);
+  overflow-wrap: anywhere;
+}
+.dd-beans {
+  margin: 14px 0;
+}
+.dd-beans-head strong {
+  font-size: 19px;
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+.dd-account form.dd-redeem {
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 9px;
+  margin: 12px 0;
+}
+.dd-bean-entries summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+  padding: 5px 0 8px;
+}
+.dd-bean-line button {
+  width: 100%;
+  text-align: left;
+  padding: 9px 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--accent);
+}
+.dd-bean-line button:disabled {
+  color: var(--ink);
+  cursor: auto;
+}
+.dd-bean-line b {
+  font-variant-numeric: tabular-nums;
+}

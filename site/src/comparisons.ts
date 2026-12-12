@@ -104,7 +104,7 @@ const COMPARISONS_ZH: OneOnOneComparison[] = [
     tableHeaders: ["对比维度", "点点读书 (diandianreading)", "Readwise Reader"],
     tableRows: [
       ["定价与许可", "免费开源（MIT），BYO DeepSeek / OpenAI 兼容 API Key 按量计费", "闭源商业 SaaS，需按月或按年付费订阅"],
-      ["数据与隐私", "100% 本地 SQLite + Markdown，书库与划线不上传云端服务器", "云端托管同步，所有标注与文档保存在服务商云端"],
+      ["数据与隐私", "书库与划线默认保存在本机。使用在线 AI 时会向所选服务发送问题和相关上下文", "云端托管同步，所有标注与文档保存在服务商云端"],
       ["中文阅读生态", "原生集成右侧微信读书网页版共读、微信读书书架同步、扫码传书、豆瓣评分、小红书配图与公众号富文本", "以英文网页/RSS/PDF/EPUB 为主，不支持微信读书原生共读与同步"],
       ["移动端覆盖", "桌面端为主（macOS / Windows / Linux），手机端通过传书通道衔接微信读书或 Kindle", "提供完整 iOS / Android / Web 云同步客户端"],
       ["AI 能力与可控性", "自带任意模型（含本地 Ollama），跨书 SQLite FTS5 检索 + 可编辑 STYLE.md + 3 档安全守卫 + Harness 插件扩展", "内置 Ghostreader 问答与总结，受限于平台自带功能与配额"],
@@ -233,7 +233,7 @@ const COMPARISONS_ZH: OneOnOneComparison[] = [
       "如果你需要在一个阅读器里打开 EPUB/PDF/DJVU/CBR/漫画等多种格式并通过 WebDAV/云盘多端同步，Koodo Reader 覆盖面更广；如果你专注“深度阅读 + 思考产出”，需要本地 EPUB 逐段中英双语缓存、微信读书原生共读与同步、跨书 SQLite AI 伴读、去 AI 味书评写作、小红书 3:4 配图和无损 Obsidian 导出，点点读书更对口。",
     tableHeaders: ["对比维度", "点点读书 (diandianreading)", "Koodo Reader"],
     tableRows: [
-      ["开源许可与费用", "100% MIT 免费开源，全部本地功能零付费墙", "开源核心 + 部分云同步/高级特性提供商业授权选项"],
+      ["开源许可与费用", "桌面客户端按 MIT 协议开源，本地功能免费", "开源核心 + 部分云同步/高级特性提供商业授权选项"],
       ["电子书格式覆盖", "本地阅读专注沙盒化 EPUB；传微信读书支持 EPUB/PDF/MOBI/AZW3/TXT", "支持 EPUB、PDF、MOBI、AZW3、FB2、CBR/CBZ、DJVU 等丰富格式"],
       ["逐段双语对照翻译", "内置自动语种识别 + DeepL / 任意大模型逐段双语对照与本地持久缓存", "支持划词翻译与听书，非以大模型逐段双语缓存为主"],
       ["微信读书 & Kindle 整合", "右侧原生读微信读书、扫码传书、书架/划线增量同步 + Kindle My Clippings.txt 导入", "侧重本地与网盘/WebDAV 电子书库，不打通微信读书生态"],
@@ -326,7 +326,7 @@ const COMPARISONS_EN: OneOnOneComparison[] = [
     tableHeaders: ["Dimension", "diandianreading (点点读书)", "Readwise Reader"],
     tableRows: [
       ["Pricing & license", "Free, MIT open source; bring your own DeepSeek / OpenAI-compatible API key", "Proprietary SaaS with recurring monthly/annual subscription"],
-      ["Data ownership", "100% local SQLite + Markdown on your machine; zero vendor lock-in", "Cloud-hosted sync across vendor servers"],
+      ["Data ownership", "Books and highlights stay local by default. Online AI sends your question and relevant context to the provider you choose.", "Cloud-hosted sync across vendor servers"],
       ["Chinese & WeRead ecosystem", "Native WeRead split-pane reader, shelf/highlight sync, QR upload, Douban lookup, and 3:4 Xiaohongshu cards", "Focused on English web/RSS/PDF/EPUB; no native WeRead integration"],
       ["Mobile apps", "Desktop-first (macOS, Windows, Linux); route books to WeRead or Kindle for mobile reading", "Full native iOS, Android, and Web apps"],
       ["AI extensibility & security", "Any OpenAI-compatible API or local Ollama + editable STYLE.md + 3-tier tool guard + DeepSeek Harness plugins", "Built-in Ghostreader tied to platform quotas"],
@@ -445,10 +445,10 @@ const COMPARISONS_EN: OneOnOneComparison[] = [
       "Koodo Reader alternative Obsidian",
     ],
     quickVerdict:
-      "Koodo Reader shines when you want broad format coverage (PDF, comics, DJVU, FB2) and WebDAV/cloud-drive sync. diandianreading is 100% MIT open source and focuses on deep study and publishing: cached bilingual EPUB translation, WeRead & Kindle integration, SQLite FTS5 cross-book AI, STYLE.md writing, 3:4 cards, and lossless Obsidian export.",
+      "Koodo Reader shines when you want broad format coverage (PDF, comics, DJVU, FB2) and WebDAV/cloud-drive sync. The MIT-licensed diandianreading desktop app supports cached bilingual EPUB translation, WeRead and Kindle integration, SQLite FTS5 cross-book AI, STYLE.md writing, 3:4 cards, and Obsidian export.",
     tableHeaders: ["Dimension", "diandianreading (点点读书)", "Koodo Reader"],
     tableRows: [
-      ["License & pricing", "100% free MIT open source, no feature paywalls", "Open-source core with optional paid cloud/pro features"],
+      ["License & pricing", "MIT-licensed desktop app with free local features", "Open-source core with optional paid cloud/pro features"],
       ["Format coverage", "Sandboxed local EPUB reader; multi-format sending to WeRead/Kindle", "Wide format support including EPUB, PDF, MOBI, CBZ/CBR, DJVU, FB2"],
       ["Cached bilingual translation", "Built-in EN↔ZH paragraph translation via DeepL or BYO LLM with local cache", "Dictionary / selection lookup focused rather than LLM paragraph caching"],
       ["WeRead & Kindle sync", "Native WeRead co-reading, QR upload, shelf/highlight sync + Kindle My Clippings.txt", "Focused on local files and WebDAV/cloud drives"],

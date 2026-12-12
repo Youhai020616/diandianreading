@@ -56,6 +56,15 @@ async function main() {
     }
   }
 
+  // Only the static shell is shared. All account data is fetched on the client.
+  const shell = fs.readFileSync(outputPathForRoute("/account/"), "utf8");
+  for (const [key, route] of Object.entries(serverModule.accountPaths)) {
+    const htmlFile = outputPathForRoute(route);
+    fs.mkdirSync(path.dirname(htmlFile), { recursive: true });
+    const title = serverModule.accountTitles[key].zh;
+    fs.writeFileSync(htmlFile, shell.replace(/<title>.*?<\/title>/, `<title>${title} · 点点读书</title>`), "utf8");
+  }
+
   const pages = serverModule.renderAllRoutes();
   for (const page of pages) {
     const htmlFile = outputPathForRoute(page.path);

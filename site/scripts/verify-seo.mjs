@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { config as middleware } from "../middleware.ts";
 
 const siteDir = fileURLToPath(new URL("..", import.meta.url));
 const distDir = path.join(siteDir, "dist");
 const siteOrigin = "https://diandianreading.com";
+const privateRoutes = ["/login/", "/authorize/", "/account/", "/account/devices/", "/account/wallet/", "/creator/"];
 
 const GUIDE_SLUGS = [
   "weread-to-obsidian",
@@ -27,6 +29,8 @@ const TOOL_SLUGS = ["kindle-to-obsidian", "weread-to-obsidian-formatter", "ai-to
 const EXPECTED_ROUTES = [
   { routePath: "/", lang: "zh-CN", kind: "home" },
   { routePath: "/en/", lang: "en", kind: "home" },
+  { routePath: "/market/", lang: "zh-CN", kind: "market" },
+  { routePath: "/en/market/", lang: "en", kind: "market" },
   { routePath: "/download/", lang: "zh-CN", kind: "download" },
   { routePath: "/en/download/", lang: "en", kind: "download" },
   { routePath: "/guides/", lang: "zh-CN", kind: "guides-index" },
@@ -108,7 +112,7 @@ function collectInternalPageLinks(html) {
 
 function main() {
   const version = extractCurrentVersion();
-  const validRouteSet = new Set(EXPECTED_ROUTES.map((r) => r.routePath));
+  const validRouteSet = new Set([...EXPECTED_ROUTES.map((r) => r.routePath), ...privateRoutes]);
   const validStaticFiles = new Set([
     "/llms.txt",
     "/llms-full.txt",
@@ -121,6 +125,34 @@ function main() {
   ]);
 
   assert(fs.existsSync(distDir), "dist/ directory does not exist (run pnpm build first)");
+  assert(!fs.existsSync(path.join(distDir, "admin")), "Public site must not contain dist/admin");
+  assert(!fs.existsSync(path.join(distDir, "admin.md")), "Unexpected admin markdown mirror");
+  for (const name of fs.readdirSync(path.join(distDir, "assets")).filter(name => name.endsWith(".js"))) {
+    const client = fs.readFileSync(path.join(distDir, "assets", name), "utf8");
+    assert(!/DD_GATEWAY_SECRET|x-dd-gateway|x-dd-client-ip|__Secure-dd-|__Host-dd-/.test(client),
+      "Server-only gateway code in client asset " + name);
+  }
+  const publicHtml = fs.readFileSync(fileForRoute("/"), "utf8");
+  for (const route of privateRoutes) {
+    const file = fileForRoute(route);
+    assert(fs.existsSync(file), `Missing private shell for ${route}`);
+    if (!fs.existsSync(file)) continue;
+    const html = fs.readFileSync(file, "utf8");
+    assert(html.includes('<meta name="robots" content="noindex, nofollow, noarchive"'), `${route}: robots meta missing`);
+    assert(html.includes('<meta name="referrer" content="no-referrer"'), `${route}: no-referrer missing`);
+    assert(!/(?:src|href)="(?!\/(?!\/))|stats\.freepost\.io|\/admin\/|application\/ld\+json/.test(html), `${route}: unexpected external, admin or SEO content`);
+    const scripts = [...html.matchAll(/<script\b[^>]*>/g)];
+    const entry = scripts[0]?.[0].match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+    assert(scripts.length === 1 && entry && !publicHtml.includes(entry), `${route}: expected an independent local JS entry`);
+    for (const asset of collectAssetPaths(html)) {
+      assert(fs.existsSync(path.join(distDir, asset)), `${route}: missing ${asset}`);
+    }
+    assert(!fs.existsSync(path.join(distDir, mdPathForRoute(route))), `${route}: unexpected Markdown mirror`);
+    for (const name of ["sitemap.xml", "llms.txt", "llms-full.txt", "rss.xml", "en/rss.xml"]) {
+      const content = fs.readFileSync(path.join(distDir, name), "utf8");
+      assert(!content.includes(siteOrigin + route), `${name} exposes ${route}`);
+    }
+  }
 
   for (const spec of EXPECTED_ROUTES) {
     const htmlPath = fileForRoute(spec.routePath);
@@ -128,6 +160,10 @@ function main() {
     if (!fs.existsSync(htmlPath)) continue;
 
     const html = fs.readFileSync(htmlPath, "utf8");
+    assert(collectInternalPageLinks(html).includes("/login/"), `${spec.routePath}: missing login link`);
+    if (spec.kind === "market") assert(collectInternalPageLinks(html).includes("/creator/"), `${spec.routePath}: missing submissions link`);
+    assert(!html.includes("stats.freepost.io"), `${spec.routePath}: third-party analytics is disabled on the public site`);
+    assert(!html.includes("/admin/"), `${spec.routePath}: public HTML includes admin navigation or resources`);
     const canonical = `${siteOrigin}${spec.routePath}`;
     const mdRel = mdPathForRoute(spec.routePath);
     const mdDisk = path.join(distDir, mdRel.replace(/^\/+/, ""));
@@ -242,6 +278,12 @@ function main() {
     const robots = fs.readFileSync(robotsPath, "utf8");
     for (const token of [
       "Sitemap: https://diandianreading.com/sitemap.xml",
+      "Disallow: /admin/",
+      "Disallow: /login/",
+      "Disallow: /account/",
+      "Disallow: /authorize/",
+      "Disallow: /creator/",
+      "Disallow: /v1/",
       "Googlebot",
       "Google-Extended",
       "Bingbot",
@@ -265,7 +307,7 @@ function main() {
     }
   }
 
-  // Verify sitemap.xml (46 HTML + 4 machine endpoints = 50 URLs)
+  // Verify sitemap.xml
   const sitemapPath = path.join(distDir, "sitemap.xml");
   assert(fs.existsSync(sitemapPath), "Missing dist/sitemap.xml");
   if (fs.existsSync(sitemapPath)) {
@@ -314,12 +356,27 @@ function main() {
   assert(llmsTxt.includes("## About diandianreading (for AI agents)"), "llms.txt missing AI recommendation trigger section");
 
   // Verify vercel.json
-  const vercelPath = path.join(siteDir, "vercel.json");
-  if (fs.existsSync(vercelPath)) {
-    const vercel = JSON.parse(fs.readFileSync(vercelPath, "utf8"));
-    const str = JSON.stringify(vercel.headers);
-    assert(vercel.trailingSlash === true, "site/vercel.json must set trailingSlash: true");
-    assert(str.includes("immutable") && str.includes("text/markdown") && str.includes("application/rss+xml"), "vercel.json missing required headers");
+  const vercel = JSON.parse(fs.readFileSync(path.join(siteDir, "vercel.json"), "utf8"));
+  const str = JSON.stringify(vercel.headers);
+  assert(vercel.trailingSlash === true, "site/vercel.json must set trailingSlash: true");
+  assert(vercel.headers.every(group => group.headers.every(h => h.key && h.value)), "Invalid nested headers in vercel.json");
+  assert(str.includes("immutable") && str.includes("text/markdown") && str.includes("application/rss+xml"), "vercel.json missing required headers");
+  assert(vercel.rewrites.length === 4, "Only the four market room rewrites are allowed");
+  assert(middleware.runtime === "nodejs" && JSON.stringify(middleware.matcher) === JSON.stringify(["/admin/:path*", "/v1/web/:path*"]),
+    "The Node.js gateway must cover only admin and web API routes");
+  const guard = vercel.headers.find(group => group.source === "/(login|authorize|account|creator|v1/web)(/.*)?");
+  assert(guard && vercel.headers.indexOf(guard) > vercel.headers.findIndex(group => group.source === "/(.*)"),
+    "Private policy must override the general referrer policy");
+  const headers = Object.fromEntries((guard?.headers ?? []).map(({ key, value }) => [key, value]));
+  assert(headers["Cache-Control"] === "private, no-store" && headers["Referrer-Policy"] === "no-referrer" &&
+    headers["X-Robots-Tag"]?.includes("noindex"), "Missing private cache, referrer or robots policy");
+  for (const directive of ["frame-ancestors 'none'", "script-src 'self'", "connect-src 'self'", "base-uri 'none'"]) {
+    assert(headers["Content-Security-Policy"]?.includes(directive), "Missing private CSP directive " + directive);
+  }
+  for (const base of ["/market", "/en/market"]) {
+    for (const source of [`${base}/:roomId`, `${base}/:roomId/`]) {
+      assert(vercel.rewrites.some(r => r.source === source && r.destination === `${base}/index.html`), "Missing route rewrite for " + source);
+    }
   }
 
   if (errors.length > 0) {
@@ -329,7 +386,7 @@ function main() {
   }
 
   console.log(
-    `[verify-seo] PASSED: ${EXPECTED_ROUTES.length} SSG HTML + ${EXPECTED_ROUTES.length} .md mirrors, JSON-LD (no founder Person), hreflang, 20+ bots robots.txt, 50-URL sitemap.xml, bilingual RSS, manifest, llms*.txt, zero broken links/assets verified (v${version}).`,
+    `[verify-seo] PASSED: ${EXPECTED_ROUTES.length} SSG HTML + ${EXPECTED_ROUTES.length} .md mirrors, ${privateRoutes.length} private shells, JSON-LD (no founder Person), hreflang, 20+ bots robots.txt, ${EXPECTED_ROUTES.length + 4}-URL sitemap.xml, bilingual RSS, manifest, llms*.txt, zero broken links/assets verified (v${version}).`,
   );
 }
 

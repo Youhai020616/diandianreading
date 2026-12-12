@@ -51,6 +51,7 @@ export const RouterView: React.FC<RouterViewProps> = ({
   const [healthyDomains, setHealthyDomains] = useState<ZlibDomainHealth[]>([]);
   const [domainInput, setDomainInput] = useState("");
   const [doctorError, setDoctorError] = useState<string | null>(null);
+  const [roomMarketOpen, setRoomMarketOpen] = useState(false);
   const [kindleModalOpen, setKindleModalOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState<"zlib" | "weread" | "kindle" | null>(null);
 
@@ -61,12 +62,12 @@ export const RouterView: React.FC<RouterViewProps> = ({
   }, [initialSection]);
 
   useEffect(() => {
-    const anyModal = kindleModalOpen;
+    const anyModal = kindleModalOpen || roomMarketOpen;
     onModalToggle(anyModal);
     return () => {
       if (anyModal) onModalToggle(false);
     };
-  }, [kindleModalOpen, onModalToggle]);
+  }, [kindleModalOpen, roomMarketOpen, onModalToggle]);
 
   const refreshConnections = useCallback(async () => {
     setLoadingConn(true);
@@ -226,6 +227,7 @@ export const RouterView: React.FC<RouterViewProps> = ({
         <div className="view-header-left">
           <h1 className="view-title">连接与偏好</h1>
           <span className="badge">本地优先</span>
+          <button className="btn ghost" type="button" onClick={() => window.dispatchEvent(new Event("diandian:login"))}>点点账号与书豆</button>
         </div>
       </header>
 
@@ -267,6 +269,7 @@ export const RouterView: React.FC<RouterViewProps> = ({
 
         {section === "themes" && (
           <StudyThemesSection
+            onMarketOpen={setRoomMarketOpen}
             onPreviewStudyDesktop={onPreviewStudyDesktop}
             onNotify={onNotify}
           />

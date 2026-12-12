@@ -290,6 +290,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, initial, onC
           </button>
         </div>
 
+        <button type="button" className="btn ghost" onClick={() => window.dispatchEvent(new Event("diandian:login"))}>
+          没有 API Key？查看点点账号与书豆
+        </button>
         <form onSubmit={(e) => void handleSubmit(e)}>
           {/* 1. AI Service Preset */}
           <div className="field-group">

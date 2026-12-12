@@ -1,8 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { BrowserStateSnapshot, DownloadedBookFile, NotebookRecord } from "../types/desktop";
 import { isStartPageTabUrl, QUICK_WEB_LINKS, tabMatchesSite, type QuickWebLink, type StudioTab } from "../app/workspace";
 import type { usePaneDrag } from "../hooks/usePaneDrag";
-import { IconBookOpen, IconClose, IconPaw, IconPlus, IconSettings, SiteBrandIcon } from "./Icons";
+import { IconBookOpen, IconChevronRight, IconClose, IconPaw, IconPlus, IconSettings, SiteBrandIcon } from "./Icons";
 import { SurfRailMiniVinyl } from "./SurfRailMiniVinyl";
 import brandLogoUrl from "../assets/brand/logo-small.svg";
 
@@ -14,6 +14,39 @@ export interface SurfRailNavItem {
 }
 
 type ReaderTab = DownloadedBookFile & { title?: string };
+
+function RailAccount() {
+  const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    let revision = 0;
+    const refresh = async () => {
+      const id = ++revision;
+      const user = await window.diandian.account.current().catch(() => null);
+      if (revision !== id) return;
+      setLabel(user ? user.email.slice(0, 1) + "***@" + user.email.split("@").at(-1) : null);
+    };
+    void refresh();
+    window.addEventListener("diandian:account", refresh);
+    return () => {
+      revision++;
+      window.removeEventListener("diandian:account", refresh);
+    };
+  }, []);
+  return (
+    <button
+      className="surf-footer-btn surf-rail-account"
+      type="button"
+      title="点点账号与书豆"
+      onClick={() => window.dispatchEvent(new Event("diandian:login"))}
+    >
+      <span className="surf-account-avatar" aria-hidden="true">
+        {label ? label[0]?.toUpperCase() : <IconBookOpen size={14} />}
+      </span>
+      <span>{label ?? "登录点点"}</span>
+      <IconChevronRight size={14} />
+    </button>
+  );
+}
 
 interface SurfRailProps {
   width: number;
@@ -241,6 +274,7 @@ export const SurfRail: React.FC<SurfRailProps> = ({
         </div>
 
         <SurfRailMiniVinyl inStudyRoom={inStudyRoom} />
+        <RailAccount />
 
         <div className="surf-rail-footer">
           <button

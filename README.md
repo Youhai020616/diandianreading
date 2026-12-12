@@ -88,7 +88,7 @@ flowchart LR
 
 ### 2. 一键传到微信读书或 Kindle
 - 下载好的 EPUB / PDF / MOBI / AZW3 / TXT 可一键传进微信读书书架。网页版微信读书没有传书接口，第一次传书时会弹出二维码，用微信扫一下即可开通，扫完自动接着上传刚才那本书。
-- 也可以通过邮件推送到 Kindle，邮箱授权码用系统钥匙串加密保存。
+- 也可以通过自己的发件邮箱推送到 Kindle，授权码保存在本机。
 
 ### 3. 两种阅读方式，内置中英互译
 - **右侧内置浏览器**：直接读微信读书网页版，也内置豆瓣、小红书、公众号后台等入口，不同账号的 Cookie 互相隔离。选中文字可一键存为笔记、发给问点点或写进草稿。
@@ -180,6 +180,14 @@ pnpm dist:win    # Windows x64
 pnpm dist:linux  # Linux x64
 ```
 
+### 本地功能与可选服务
+
+本地阅读、内置书房和自带密钥（BYOK）的 AI 伴读都无需点点账号。使用 BYOK 时，客户端将问题和相关上下文直接发给你配置的模型服务。
+
+在已接入账号服务的开发环境，点击左侧栏「登录点点」，在系统浏览器中核对邮箱并授权，完成后回到原窗口。浏览器无法打开或返回时，可改用桌面端邮箱验证码。官网的个人中心可查看书豆、投稿和已登录设备。退出桌面端不会同时退出官网。
+
+开发版新增了点点账号、[书房商店](./docs/room-market/README.md)和官方托管 AI 的客户端代码。这些服务尚未正式上线，当前发布版 v2.0.0-beta.6 不含这些入口。作者可在本机按[书房包规范](./docs/room-market/architecture.md)制作和校验作品。投稿和官方 AI 问答会发送哪些内容，详见[安全与隐私说明](./SECURITY.md)。
+
 ### 常用快捷键
 
 | 快捷键 | 功能 |
@@ -245,7 +253,7 @@ flowchart TB
 完整威胁模型与剩余风险说明请参阅 **[SECURITY.md](./SECURITY.md)**，核心设计原则如下：
 
 - **渲染层与 IPC 零信任校验**：全部窗口强制开启 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；所有 `ipcMain` 通道均经 `TrustedIpcRegistry` 校验发送方主框架与精确入口地址，内嵌第三方网页无法触达 `window.diandian`。
-- **密钥系统钥匙串加密**：大模型 API Key、DeepL 翻译密钥与 Kindle SMTP 授权码均经 Electron `safeStorage`（系统钥匙串）加密落盘（目录 `0700` / 文件 `0600` 原子写），仅在拉起子进程或发信瞬间于内存解密，绝不写入日志、Overlay 配置或渲染层状态。
+- **本机密钥存储**优先使用 Electron `safeStorage`。系统加密不可用时，新填的主模型密钥须经你同意才会明文保存，DeepL 密钥无法保存，Kindle 邮箱授权码和陪伴角色的独立模型密钥可能未经加密保存。
 - **电子书与卡片离线沙盒**：本地 EPUB 章节在无脚本沙盒 iframe 中渲染，强制剥离脚本/表单并设有防压缩炸弹解压上限（`epubLimits.ts`）；卡片与海报在独立 `htmlcard://` 沙盒分区离屏烘焙，拦截一切外网请求。
 - **单向非破坏性导出**：Obsidian 导出拒绝符号链接越界，遇到外部手工编辑自动分流为 `.diandian-conflict.md` 冲突副本，永不覆盖用户手稿。
 
@@ -253,4 +261,4 @@ flowchart TB
 
 ## 许可协议
 
-点点读书以 [MIT 协议](./LICENSE) 开源。随安装包分发的第三方组件（Electron、DeepSeek Harness、foliate-js、heartleo/zlib 等）各自遵循其开源许可证，声明见各组件自带的 LICENSE 与 [`public/licenses/`](./public/licenses/)。
+本仓库中的桌面客户端和官网源码以 [MIT 协议](./LICENSE) 开源。配套服务端和管理后台闭源，未包含在本仓库中。随安装包分发的第三方组件（Electron、DeepSeek Harness、foliate-js、heartleo/zlib 等）各自遵循其开源许可证，声明见各组件自带的 LICENSE 与 [`public/licenses/`](./public/licenses/)。

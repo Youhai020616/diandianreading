@@ -279,6 +279,19 @@ code {
   font-weight: 700;
 }
 
+.nav-login {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  white-space: nowrap;
+  min-height: 36px;
+}
+
+.nav-login:hover {
+  color: var(--accent);
+}
+
 .theme-btn {
   display: inline-grid;
   place-items: center;

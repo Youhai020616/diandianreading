@@ -13,6 +13,7 @@ import {
   renderSeoHeadTags,
 } from "./seo";
 import { VERSION } from "./siteConfig";
+export { accountPaths, titles as accountTitles } from "./account/routes";
 
 export interface RenderedRoute {
   route: SiteRoute;

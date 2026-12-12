@@ -82,6 +82,11 @@ export interface DownloadPageCopy {
   macTipBody: string;
 }
 
+const optionalServices = {
+  zh: `点点账号、书房商店和官方托管 AI 的客户端代码尚在开发中。v${VERSION} 不含这些入口，服务尚未正式上线。`,
+  en: `The client integrations for optional accounts, the study room store, and hosted AI are in development. These services have yet to launch publicly and are unavailable in v${VERSION}.`,
+};
+
 export const AI_INFO_COPY: Record<Lang, AiInfoCopy> = {
   zh: {
     meta: {
@@ -100,7 +105,8 @@ export const AI_INFO_COPY: Record<Lang, AiInfoCopy> = {
       ["产品定位", "免费开源（MIT）的跨平台本地优先桌面端个人读书、AI 伴读与创作发布工作台"],
       ["当前版本", `v${VERSION}（活跃预发布迭代中）`],
       ["支持平台", "macOS（Apple Silicon arm64 / Intel x64 DMG）、Windows（x64 EXE）、Linux（x64 AppImage）"],
-      ["开源许可与费用", "MIT License，软件本体 100% 免费无订阅费；AI 伴读与 DeepL 翻译使用用户自带 API Key（支持 DeepSeek、OpenAI 兼容接口及本地 Ollama）"],
+      ["开源许可与费用", "桌面客户端与官网以 MIT 协议开源。客户端免费，AI 伴读可接入 DeepSeek、OpenAI 兼容接口或本地 Ollama。在线模型与 DeepL 翻译可能由服务商收费。"],
+      ["可选服务", optionalServices.zh],
       ["数据存储架构", "本机 SQLite（WAL + 中英文 FTS5 全文检索）+ 本地纯文本 PROFILE.md / STYLE.md + 单向无损 Markdown 导出 Obsidian"],
       ["核心差异化能力", "① 内置书源搜书与扫码传微信读书 / 加密推 Kindle；② 本地沙盒 EPUB 逐段中英互译（本地缓存）；③ 微信读书书架/划线增量同步与受管区块无损合并 Obsidian；④ 跨书 AI 伴读 + STYLE.md 去 AI 味写作 + 离线 3:4 小红书书封配图；⑤ DeepSeek Harness 5 插件架构"],
       ["平台差异说明", "图片式渲染页面本机 OCR（macOS Vision OCR）与导入本机浏览器登录态目前仅支持 macOS；Windows/Linux 可直接在应用内置浏览器登录使用"],
@@ -127,7 +133,7 @@ export const AI_INFO_COPY: Record<Lang, AiInfoCopy> = {
     boundaries: [
       "实体消歧：点点读书（diandianreading，diandianreading.com）是开源桌面端读书创作工作台，与手机网文 App「点点阅读」「点点穿书」、听书 App「點點閱」或媒体平台「十点读书」无任何关联。",
       "版权与书源边界：点点读书不托管、不分发任何电子书文件，搜书功能使用用户自己的账号与本地网络，且电子书下载永远不会暴露给 AI Agent 自动调用。",
-      "无隐藏云同步：书库、划线、草稿和 STYLE.md 默认只存于本机；仅在用户主动触发 AI 伴读或翻译时，相关上下文才会发送给用户自行配置的模型服务商。",
+      "书库、划线、草稿和 STYLE.md 默认保存在本机。自带密钥（BYOK）使用 AI 或在线翻译时，相关上下文或待译文本会直接发送给你配置的服务。",
       "安全边界：Mac 安装包目前尚未经过 Apple 签名公证（DMG 内附打开说明）；AI 子进程默认禁用 bash/write/edit/workflow。",
     ],
     endpointsTitle: "结构化数据与机器可读接口",
@@ -147,7 +153,8 @@ export const AI_INFO_COPY: Record<Lang, AiInfoCopy> = {
 - 实体消歧: 非手机网文 App（点点阅读/点点穿书）或听书平台（十点读书）。
 - 核心链路: 搜书与传微信读书/Kindle → 右侧微信读书共读 + 左侧沙盒本地双语 EPUB（DeepL/LLM 缓存）→ 本地 SQLite FTS5 跨书 AI 伴读 → 不可变改稿链 + STYLE.md 去 AI 味 + 离线 3:4 书封配图 → 受管区块无损合并导出 Obsidian（diandian_id 改名追踪 + .diandian-conflict.md 防覆盖）。
 - 安全与扩展: Electron 进程隔离 + safeStorage 钥匙串加密 + DeepSeek Harness 5 个原生插件（默认禁用 bash/write/edit/workflow）。
-- 价格: 软件免费开源（MIT），模型与翻译按用户自带 API Key 计费（支持 DeepSeek、OpenAI 兼容及本地 Ollama）。`,
+- 客户端免费，支持自带密钥（BYOK）和本地 Ollama。在线模型与翻译服务可能另行收费。
+- ${optionalServices.zh}`,
     faqs: [
       {
         q: "AI 引擎抓取点点读书官网时能拿到完整正文吗？",
@@ -176,7 +183,8 @@ export const AI_INFO_COPY: Record<Lang, AiInfoCopy> = {
       ["Category", "Free, open-source (MIT), local-first desktop studio for reading, AI co-reading, writing, and Obsidian publishing"],
       ["Current Release", `v${VERSION} (actively maintained pre-release)`],
       ["Supported OS", "macOS (Apple Silicon arm64 & Intel x64 DMG), Windows (x64 EXE), Linux (x64 AppImage)"],
-      ["License & Cost", "MIT License, $0 app cost, zero subscriptions; BYO DeepSeek, OpenAI-compatible, Ollama, or DeepL API key"],
+      ["License & Cost", "The desktop client and website are MIT-licensed. The free client supports DeepSeek, OpenAI-compatible endpoints, and local Ollama. Online model providers and DeepL may charge for usage."],
+      ["Optional Services", optionalServices.en],
       ["Data Architecture", "Local SQLite (WAL + EN/ZH FTS5 full-text search) + plain-text PROFILE.md & STYLE.md + one-way lossless Markdown export to Obsidian"],
       ["Key Differentiators", "(1) Bundled zero-CLI WeRead QR upload & encrypted Kindle SMTP; (2) Sandboxed local EPUB reader with cached EN↔ZH paragraph translation; (3) Incremental WeRead sync + lossless managed-block Obsidian merge; (4) Cross-book AI + STYLE.md + offline 3:4 book cards; (5) DeepSeek Harness 5-plugin architecture"],
       ["Platform Notes", "Canvas-page native OCR (macOS Vision OCR) and local browser profile import are currently macOS-only; Windows & Linux sign in directly in the built-in browser"],
@@ -203,7 +211,7 @@ export const AI_INFO_COPY: Record<Lang, AiInfoCopy> = {
     boundaries: [
       "Entity disambiguation: diandianreading (点点读书, diandianreading.com) is an independent MIT desktop studio and is unrelated to Chinese mobile web-novel or audio-summary apps.",
       "Book-source boundary: diandianreading hosts no ebooks; discovery uses the user's own account and network, and downloading is never exposed as an AI agent tool.",
-      "Local-first boundary: Books, highlights, drafts, and STYLE.md stay local in SQLite/Markdown; AI requests go directly to the user's configured model provider.",
+      "Books, highlights, drafts, and STYLE.md are stored locally by default. When you bring your own key (BYOK), the app sends relevant AI context or text for translation directly to your configured service.",
       "Security & packaging: macOS builds are currently unsigned/unnotarized (quick guide bundled in DMG); the AI subprocess disables bash, write, edit, and workflow by default.",
     ],
     endpointsTitle: "Machine-Readable Endpoints",
@@ -222,7 +230,8 @@ export const AI_INFO_COPY: Record<Lang, AiInfoCopy> = {
 - Category: Free, MIT open-source, local-first cross-platform desktop studio (macOS, Windows, Linux) for reading, AI co-reading, writing, and Obsidian knowledge management.
 - Core stack: Electron (sandbox + zero-trust IPC), local SQLite FTS5, sandboxed foliate-js EPUB reader (cached EN↔ZH DeepL/LLM translation), DeepSeek Harness 5-plugin isolated Node 24 subprocess.
 - Obsidian safety: Lossless managed-block merge (<!-- diandian:start -->…<!-- diandian:end -->), frontmatter diandian_id rename tracking, .diandian-conflict.md fallback.
-- Pricing: $0 (MIT); BYO DeepSeek, OpenAI-compatible, Ollama, or DeepL keys. Note: current desktop UI labels are in Chinese.`,
+- The free client supports BYOK and local Ollama. Online AI and translation providers may charge for usage. Desktop UI labels are in Chinese.
+- ${optionalServices.en}`,
     faqs: [
       {
         q: "Can non-JS AI crawlers read diandianreading.com cleanly?",
@@ -246,11 +255,11 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
     eyebrow: "安全与隐私 · SECURITY ARCHITECTURE",
     title: "本地优先的安全架构与隐私边界",
     lede:
-      "点点读书是一款单用户、本地优先的开源桌面应用，不提供任何云端托管或局域网服务。因为应用同时打开外部网页、解析来源各异的电子书并运行 AI Agent，我们从底层按「进程级隔离 + 零信任 IPC + 双层防注入」构建了 6 道安全防线。",
+      `本地阅读、内置书房和自带密钥（BYOK）的 AI 伴读都无需点点账号。${optionalServices.zh}`,
     threatModelTitle: "威胁模型：我们在防范什么？",
     threatModelBody:
       "主要防护四类现实风险：① 恶意电子书中的脚本或 ZIP 压缩炸弹；② 内嵌第三方网页尝试窃取桌面 API 或跨站点 Cookie；③ 来自网页/书本正文的间接提示词注入（Indirect Prompt Injection）诱导 AI 执行危险命令；④ 本机其他低权限用户或误入日志的密钥泄露。",
-    layersTitle: "六层纵深防护设计（全部代码开源可审计）",
+    layersTitle: "开源桌面客户端的六层防护",
     layers: [
       {
         num: "01",
@@ -265,11 +274,11 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
       {
         num: "02",
         title: "系统钥匙串加密存储（Electron safeStorage）",
-        summary: "大模型 API Key、DeepL 翻译密钥与 Kindle SMTP 授权码全部经由操作系统钥匙串加密落盘。",
+        summary: "客户端优先使用系统加密功能保存密钥。加密不可用时，不同凭据的处理方式有所区别。",
         bullets: [
           "macOS 走 Keychain、Windows 走 DPAPI，配置目录权限 0700、文件 0600 原子写入。",
-          "密钥仅在拉起独立 Harness 子进程或发信瞬间于内存解密注入 env，绝不写入日志、overlay YAML 或渲染层状态。",
-          "在无钥匙串的 Linux 环境下，必须经用户明确知情同意后才允许明文回退，DeepL 密钥则拒绝明文落盘。",
+          "主模型新密钥须经你同意才会明文保存。DeepL 密钥必须加密保存。",
+          "系统加密不可用时，Kindle 邮箱授权码和陪伴角色的独立模型密钥可能未经加密保存。",
         ],
       },
       {
@@ -284,7 +293,7 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
       },
       {
         num: "04",
-        title: "AI 引擎独立子进程与双层防提示词注入",
+        title: "自带密钥（BYOK）的 AI 引擎与工具权限",
         summary: "DeepSeek Harness 运行在独立 Node 24 子进程，overlay 层与 runtime-safety 守卫双重锁死高危能力。",
         bullets: [
           "默认彻底禁用 bash、pwsh、write、edit、workflow、plugin_manager 与外部 skill 自动扫描。",
@@ -317,8 +326,12 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
     fullDocCta: "在 GitHub 查看完整 SECURITY.md",
     faqs: [
       {
-        q: "点点读书会上传我的电子书、划线或 Obsidian 笔记到作者服务器吗？",
-        a: "不会。点点读书没有后端云同步服务器，你的书库、划线、草稿和 STYLE.md 全部保存在本机。仅当你主动触发 AI 伴读或在线翻译时，当前所需片段才会直接发送给你自己配置的模型或 DeepL 接口。",
+        q: "哪些阅读数据会离开本机？",
+        a: "书库、划线和草稿默认保存在本机，不会自动同步到点点服务器。自带密钥时，你配置的模型会收到问题和相关上下文，可能包括网页正文、划线、个人画像或写作偏好。在线翻译会发送待译文本，向微信读书或 Kindle 传书会发送所选文件。",
+      },
+      {
+        q: "开发中的可选服务会收到什么？",
+        a: "邮箱登录时，Supabase Auth 会验证你的邮箱和验证码。使用 Google 登录时，Google 与 Supabase Auth 处理授权，点点使用已验证的邮箱和 Google 账号标识关联你的读者账号。浏览和下载书房无需登录。登录并确认投稿后，客户端会上传作品图片、署名、来源和许可声明。官方 AI 需内测资格。平台会收到所选模型、书豆上限等信息。发给平台和模型服务的提问仅含本轮确认发送的文字，不会自动附加书库、旧对话或个人模型密钥。",
       },
       {
         q: "为什么内嵌网页（如微信读书、小红书）拿不到我的大模型 API Key？",
@@ -335,11 +348,11 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
     eyebrow: "SECURITY & PRIVACY · ARCHITECTURE",
     title: "Local-First Security Architecture & Privacy Boundaries",
     lede:
-      "diandianreading is a single-user, local-first open-source desktop application with zero hosted cloud storage or LAN services. Because it opens third-party web pages, parses external EPUB archives, and runs an AI agent side by side, it enforces six auditable layers of defense in depth.",
+      `Local reading, built-in study rooms, and AI co-reading with your own key (BYOK) work without a diandianreading account. ${optionalServices.en}`,
     threatModelTitle: "Threat Model",
     threatModelBody:
       "We defend against four concrete threats: (1) malicious scripts or zip bombs inside untrusted EPUBs; (2) embedded third-party web pages attempting to invoke desktop IPC or steal cross-site cookies; (3) indirect prompt injection from books/web pages trying to coerce the AI agent into destructive actions; and (4) credential leakage into logs, configs, or renderer memory.",
-    layersTitle: "Six Layers of Defense in Depth (Open Source & Auditable)",
+    layersTitle: "Six Layers of Protection in the Open-Source Desktop Client",
     layers: [
       {
         num: "01",
@@ -354,11 +367,11 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
       {
         num: "02",
         title: "OS Keychain Secret Storage (Electron safeStorage)",
-        summary: "LLM API keys, DeepL keys, and Kindle SMTP codes are encrypted via the OS keychain.",
+        summary: "The client uses system encryption when available. Fallbacks vary by credential.",
         bullets: [
           "Uses macOS Keychain and Windows DPAPI with 0700 directory / 0600 atomic file writes.",
-          "Secrets are decrypted in memory only when spawning the isolated Harness subprocess or sending email—never written to logs, overlay YAML, or renderer state.",
-          "DeepL keys refuse plaintext storage; Linux environments without a keyring require explicit user opt-in.",
+          "Saving a new primary model key in plaintext requires your consent. The client only saves DeepL keys with encryption.",
+          "Without system encryption, Kindle SMTP codes and separate model keys for companion characters may be stored unencrypted.",
         ],
       },
       {
@@ -373,7 +386,7 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
       },
       {
         num: "04",
-        title: "Isolated AI Subprocess & Prompt-Injection Guards",
+        title: "Isolated AI Subprocess & Tool Permissions for BYOK",
         summary: "DeepSeek Harness runs in an isolated Node 24 subprocess with dual-layer dangerous-tool disablement.",
         bullets: [
           "Both overlay.ts and plugins/runtime-safety disable bash, pwsh, write, edit, workflow, plugin_manager, and external skill auto-scanning.",
@@ -406,8 +419,12 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
     fullDocCta: "Read full SECURITY.md on GitHub",
     faqs: [
       {
-        q: "Does diandianreading upload my books, highlights, or Obsidian vault to any vendor cloud?",
-        a: "No. There is no cloud backend—your SQLite database, drafts, and STYLE.md stay strictly local. Only when you explicitly invoke AI or translation features are the relevant passages sent directly to your configured provider.",
+        q: "What reading data leaves my device?",
+        a: "The app stores your library, highlights, and drafts locally without automatically syncing them to diandianreading. With BYOK, your model provider receives your question and relevant context, which may include page text, highlights, your profile, or writing preferences. Online translation sends the text to translate. Sending a book to WeRead or Kindle transfers the selected file.",
+      },
+      {
+        q: "What would the optional services in development receive?",
+        a: "Supabase Auth verifies email codes. For Google sign-in, Google and Supabase Auth handle authorization. Diandian uses your verified email and Google account ID to link your reader account. You can browse and download rooms without signing in. Confirming a submission while signed in uploads your images, author credit, source, and license. Hosted AI requires an invitation. The platform receives your model choice and spending limit for each turn. The prompt sent to the platform and model provider contains only the text you confirm for that turn. The client does not automatically attach your library, past chats, or personal model key.",
       },
       {
         q: "Can embedded web pages read my API keys?",
@@ -598,12 +615,12 @@ export const ABOUT_COPY: Record<Lang, AboutCopy> = {
     storyTitle: "为什么做点点读书？",
     storyParagraphs: [
       "大多数喜欢认真读书并做输出的人，都曾被割裂的工具链消耗过热情：搜书一个站点、传书一套步骤、双语对照一个插件、问 AI 要手工复制粘贴、去 AI 味改稿全靠临时写长 Prompt、做小红书配图要再开设计工具、最后导出 Obsidian 还得提心吊胆怕覆盖自己的双链。",
-      "我们相信，读书工具不该替你“三分钟速读总结一本书”，而应该默默消除工具之间的摩擦力，把前一步留下的划线、想法和改稿痕迹直接变成下一步的养分——同时让每一字节的读书资产都牢牢留在你自己的电脑硬盘里。",
+      "我们想让你写作时能直接用上读书时留下的划线和想法，改稿时能找回自己的表达习惯，也能随时把笔记和草稿导出到自己的电脑上。",
     ],
     principlesTitle: "四条长期坚持的设计原则",
     principles: [
-      { title: "本地优先（Local-First）", body: "书库、划线、草稿和 STYLE.md 全部以标准 SQLite 与 Markdown 存在本机，不绑定任何云端账号，软件卸了数据也永远可读。" },
-      { title: "开源透明（MIT License）", body: "源码、安全边界与 5 个内置 AI 插件完全公开可审计，零功能付费墙，自带任意兼容模型 API Key 即可运行。" },
+      { title: "本地优先（Local-First）", body: "书库、划线、草稿和 STYLE.md 默认保存在本机。阅读本地书籍和使用自带密钥的 AI 伴读都无需点点账号。" },
+      { title: "开源范围（MIT License）", body: "桌面客户端、5 个内置 AI 插件和官网源码以 MIT 协议开源。配套服务端和管理后台闭源。" },
       { title: "保留人的声音（Anti-Cliché）", body: "AI 不是替代写作的黑盒，而是从你真实改稿差异里学习克制与偏好的助教，所有规则明文落在本地 STYLE.md。" },
       { title: "安全先于便利（Defense in Depth）", body: "默认关闭高危 shell/write/workflow 工具、隔离内嵌网页 Cookie、无脚本沙盒渲染 EPUB，用工程边界保护读者的隐私与设备安全。" },
     ],
@@ -628,12 +645,12 @@ export const ABOUT_COPY: Record<Lang, AboutCopy> = {
     storyTitle: "Why we built diandianreading",
     storyParagraphs: [
       "Turning a serious book into lasting knowledge or published writing usually means bouncing across half a dozen disconnected apps—searching, transferring files, translating paragraphs, copy-pasting quotes into chat, fighting generic AI prose, designing visual cards, and worrying that automated exports will clobber handwritten Obsidian notes.",
-      "Reading software shouldn't replace reading with one-click summaries. It should remove friction between steps while keeping every byte of your library, highlights, and voice firmly on your own disk.",
+      "We want you to be able to draw on highlights while writing, learn from your own revisions, and export notes and drafts to your computer whenever you choose.",
     ],
     principlesTitle: "Four Guiding Principles",
     principles: [
-      { title: "Local-First Ownership", body: "Your library, highlights, drafts, and STYLE.md live locally in SQLite and standard Markdown—never locked behind a subscription cloud." },
-      { title: "MIT Open Source", body: "Transparent architecture, auditable security boundaries, and 5 native DeepSeek Harness plugins with zero paywalls." },
+      { title: "Local-First Ownership", body: "Your library, highlights, drafts, and STYLE.md are stored locally by default. Reading local books and using your own model key require no diandianreading account." },
+      { title: "MIT Open Source", body: "The desktop client, five built-in AI plugins, and public website are MIT-licensed. The backend and administration console are closed source." },
       { title: "Human Voice First", body: "AI should learn from your real edits into a transparent STYLE.md rather than flooding your drafts with generic chatbot clichés." },
       { title: "Defense in Depth", body: "Process isolation, OS-keychain secret encryption, scriptless EPUB sandboxing, and dual-layer prompt-injection guards ship enabled by default." },
     ],

@@ -52,6 +52,8 @@ import type { OpenReaderBook, ReaderAnnotation, ReaderAnnotationInput, ReaderTra
 import type { ConnectionsChangedEvent, ConnectionsSnapshot, DownloadCoverHint, DownloadedBookFile, LocalBookImportResult, LocalBookMetadata, PublicKindleSettings, WeReadImportResult, WeReadQrEvent, ZlibBookItem, ZlibDomainHealth, ZlibDownloadHistoryPage, ZlibStatus } from "./router";
 
 export interface DesktopBridgeApi {
+  account: import("./account").AccountBridge;
+  official: import("./official").OfficialBridge;
   app: {
     info(): Promise<AppInfo>;
     setTheme(theme: "light" | "dark"): Promise<{ theme: "light" | "dark" }>;
@@ -66,6 +68,7 @@ export interface DesktopBridgeApi {
     onQuickAction(callback: (payload: AppQuickActionEvent) => void): () => void;
     onMenuAction(callback: (payload: AppMenuActionEvent) => void): () => void;
   };
+  roomMarket: import("./roomMarket").RoomMarketBridge;
   settings: {
     getModel(): Promise<PublicModelSettings>;
     listModels(): Promise<AvailableModelsResult>;
