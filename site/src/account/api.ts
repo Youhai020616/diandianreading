@@ -70,15 +70,12 @@ export const api = {
     }
   },
   async providers(signal: AbortSignal): Promise<Providers> {
-    // Provider discovery is optional. Email sign-in also works with older servers.
-    try {
-      const providers = await request<Partial<Providers>>("providers/", {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
-      });
-      return { email: providers?.email !== false, google: providers?.google === true };
-    } catch {
-      return { email: true, google: false };
-    }
+    // Let Resource offer a retry instead of inventing an email option when the
+    // provider endpoint times out or returns an incomplete response.
+    const providers = await request<Partial<Providers>>("providers/", { signal });
+    if (typeof providers?.email !== "boolean" || typeof providers.google !== "boolean")
+      throw new ApiError(502);
+    return { email: providers.email, google: providers.google };
   },
   startGoogle: (returnTo: string) => request<{ url: unknown }>("google/start/", { body: { returnTo } }),
   code: (email: string) => request("code/", { body: { email } }),

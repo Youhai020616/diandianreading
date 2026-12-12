@@ -16,6 +16,7 @@ export type SiteRoute =
   | { kind: "research"; lang: Lang }
   | { kind: "ai-info"; lang: Lang }
   | { kind: "security"; lang: Lang }
+  | { kind: "privacy"; lang: Lang }
   | { kind: "changelog"; lang: Lang }
   | { kind: "about"; lang: Lang }
   | { kind: "download"; lang: Lang };
@@ -49,6 +50,8 @@ export function routePath(route: SiteRoute): string {
       return `${prefix}/ai-info/`;
     case "security":
       return `${prefix}/security/`;
+    case "privacy":
+      return `${prefix}/privacy/`;
     case "changelog":
       return `${prefix}/changelog/`;
     case "about":
@@ -99,6 +102,7 @@ export function parseRoute(pathname: string): SiteRoute | null {
     if (rest[0] === "tools") return { kind: "tools-index", lang };
     if (rest[0] === "ai-info") return { kind: "ai-info", lang };
     if (rest[0] === "security") return { kind: "security", lang };
+    if (rest[0] === "privacy") return { kind: "privacy", lang };
     if (rest[0] === "changelog") return { kind: "changelog", lang };
     if (rest[0] === "about") return { kind: "about", lang };
     if (rest[0] === "download") return { kind: "download", lang };
@@ -151,6 +155,8 @@ export const ALL_ROUTES: readonly SiteRoute[] = [
   { kind: "ai-info", lang: "en" },
   { kind: "security", lang: "zh" },
   { kind: "security", lang: "en" },
+  { kind: "privacy", lang: "zh" },
+  { kind: "privacy", lang: "en" },
   { kind: "changelog", lang: "zh" },
   { kind: "changelog", lang: "en" },
   { kind: "about", lang: "zh" },

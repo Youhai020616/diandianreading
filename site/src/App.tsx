@@ -25,7 +25,7 @@ import { GuideIndexPage } from "./pages/GuideIndexPage";
 import { ToolDetailPage } from "./pages/ToolDetailPage";
 import { MarketPage } from "./pages/MarketPage";
 import { ToolsIndexPage } from "./pages/ToolsIndexPage";
-import { AboutPage, ChangelogPage, DownloadPage, ResearchPage, SecurityPage } from "./pages/TrustPages";
+import { AboutPage, ChangelogPage, DownloadPage, PrivacyPage, ResearchPage, SecurityPage } from "./pages/TrustPages";
 import { routePath, routeWithLang, type SiteRoute } from "./routes";
 import { useTheme } from "./theme";
 
@@ -592,6 +592,7 @@ function Footer({ copy, lang }: { copy: SiteCopy["footer"]; lang: Lang }) {
             <a href={accountHref("account", lang)} rel="nofollow">{lang === "zh" ? "个人中心" : "My account"}</a>
             <a href={changelogHref}>{lang === "zh" ? "更新日志" : "Changelog"}</a>
             <a href={securityHref}>{lang === "zh" ? "安全架构" : "Security"}</a>
+            <a href={routePath({ kind: "privacy", lang })}>{lang === "zh" ? "隐私政策" : "Privacy policy"}</a>
             <a href={aboutHref}>{lang === "zh" ? "关于项目" : "About"}</a>
           </div>
           <div className="footer-col">
@@ -666,6 +667,7 @@ export function App({ route: requested }: { route: SiteRoute }) {
         {route.kind === "research" && <ResearchPage lang={lang} />}
         {route.kind === "ai-info" && <AiInfoPage lang={lang} />}
         {route.kind === "security" && <SecurityPage lang={lang} />}
+        {route.kind === "privacy" && <PrivacyPage lang={lang} />}
         {route.kind === "changelog" && <ChangelogPage lang={lang} />}
         {route.kind === "about" && <AboutPage lang={lang} />}
         {route.kind === "download" && <DownloadPage lang={lang} />}

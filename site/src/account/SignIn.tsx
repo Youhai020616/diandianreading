@@ -105,10 +105,14 @@ export function SignIn({ lang, intent, providers, googleError }: {
       {sent ? (zh ? "查看邮箱" : "Check your inbox") : (zh ? "登录点点读书" : "Sign in to diandianreading")}
     </span></h1>
   </>;
+  const privacy = <a className="ac-link" href={zh ? "/privacy/" : "/en/privacy/"} target="_blank" rel="noreferrer">
+    {zh ? "隐私政策" : "Privacy policy"} ↗
+  </a>;
   if (!providers.email && !providers.google) return <section className="ac-paper ac-auth">
     {heading}
     <p className="ac-copy" role="status">{zh ? "暂未开放网页登录，请稍后再试。" : "Web sign-in is currently unavailable. Please try again later."}</p>
     <a className="ac-link" href={zh ? "/" : "/en/"}>{zh ? "返回首页" : "Back to home"}</a>
+    {privacy}
   </section>;
 
   return <section className="ac-paper ac-auth">
@@ -149,8 +153,8 @@ export function SignIn({ lang, intent, providers, googleError }: {
         {google === "opening" ? (zh ? "正在前往 Google…" : "Opening Google…") : (zh ? "使用 Google 登录" : "Sign in with Google")}
       </button>
     </>}
-    <p className="ac-note">{zh ? "首次登录会创建点点账号。网页登录与桌面端登录相互独立，本地书库和笔记留在原设备上。"
-      : "Your first sign-in creates an account. Web and desktop sessions are separate. Books and notes stay on your device."}</p>
+    <p className="ac-note">{zh ? "首次登录会创建点点账号。网页登录与桌面端登录相互独立，登录不会上传本地书库和笔记。"
+      : "Your first sign-in creates an account. Web and desktop sessions are separate. Signing in won’t upload your books or notes."} {privacy}</p>
   </section>;
 }
 

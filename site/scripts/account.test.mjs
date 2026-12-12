@@ -82,22 +82,25 @@ test("only an unambiguous Google provider on a canonical HTTPS Supabase authoriz
   }
 });
 
-test("provider discovery respects explicit switches and falls back to email for older or unavailable APIs", async t => {
+test("only explicit provider switches enable sign-in, failures remain retryable", async t => {
   const signal = new AbortController().signal;
   const emailOnly = { google: false, email: true };
   const both = { google: true, email: true };
   const googleOnly = { google: true, email: false };
   const disabled = { google: false, email: false };
   const { mock } = t.mock.method(globalThis, "fetch");
-  for (const [body, expected] of [[{}, emailOnly], [null, emailOnly], [{ google: "true" }, emailOnly],
-    [{ google: true }, both], [both, both], [googleOnly, googleOnly], [disabled, disabled], [{ email: false }, disabled]]) {
+  for (const body of [emailOnly, both, googleOnly, disabled]) {
     mock.mockImplementation(async () => Response.json(body));
-    assert.deepEqual(await api.providers(signal), expected);
+    assert.deepEqual(await api.providers(signal), body);
+  }
+  for (const body of [{}, null, { google: "true" }, { google: true }, { email: false }]) {
+    mock.mockImplementation(async () => Response.json(body));
+    await assert.rejects(api.providers(signal), { status: 502 });
   }
   for (const failure of [async () => new Response(null, { status: 404 }), async () => new Response("invalid"),
     async () => { throw new Error("offline"); }]) {
     mock.mockImplementation(failure);
-    assert.deepEqual(await api.providers(signal), emailOnly);
+    await assert.rejects(api.providers(signal));
   }
 });
 
@@ -124,6 +127,7 @@ test("the web client isolates the session, disables caching and redirects, and s
     calls.push({ path, ...options });
     if (path.endsWith("/google/start/")) return Response.json({ url: google });
     if (path.endsWith("/verify/")) return Response.json({ user: { id: "demo", email: "demo@example.invalid", aiInvited: false }, csrf: "fake" });
+    if (path === "/v1/web/providers/") return Response.json({ google: true, email: false });
     if (options.method === "GET") return Response.json({ items: [], entries: [] });
     return Response.json({ ok: true });
   });

@@ -57,6 +57,8 @@ const EXPECTED_ROUTES = [
   { routePath: "/en/ai-info/", lang: "en", kind: "ai-info" },
   { routePath: "/security/", lang: "zh-CN", kind: "security" },
   { routePath: "/en/security/", lang: "en", kind: "security" },
+  { routePath: "/privacy/", lang: "zh-CN", kind: "privacy" },
+  { routePath: "/en/privacy/", lang: "en", kind: "privacy" },
   { routePath: "/changelog/", lang: "zh-CN", kind: "changelog" },
   { routePath: "/en/changelog/", lang: "en", kind: "changelog" },
   { routePath: "/about/", lang: "zh-CN", kind: "about" },
@@ -161,6 +163,12 @@ function main() {
 
     const html = fs.readFileSync(htmlPath, "utf8");
     assert(collectInternalPageLinks(html).includes("/login/"), `${spec.routePath}: missing login link`);
+    const privacy = spec.lang === "en" ? "/en/privacy/" : "/privacy/";
+    assert(collectInternalPageLinks(html).includes(privacy), `${spec.routePath}: missing localized privacy policy link`);
+    if (spec.kind === "privacy") {
+      assert(html.includes("Supabase Auth") && html.includes("Google") && html.includes("GitHub Issues"),
+        `${spec.routePath}: missing public sign-in disclosures or contact`);
+    }
     if (spec.kind === "market") assert(collectInternalPageLinks(html).includes("/creator/"), `${spec.routePath}: missing submissions link`);
     assert(!html.includes("stats.freepost.io"), `${spec.routePath}: third-party analytics is disabled on the public site`);
     assert(!html.includes("/admin/"), `${spec.routePath}: public HTML includes admin navigation or resources`);
