@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import zlib from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildDemoTestCartridgeSwf,
   deriveFlashGameTitle,
@@ -22,6 +22,9 @@ import {
   StudyFlashService,
 } from "../electron/flash/studyFlashService";
 import viteConfig from "../vite.config";
+
+// Test local Flash data without registering a protocol or installing Electron.
+vi.mock("electron", () => ({}));
 
 const tempDirs: string[] = [];
 

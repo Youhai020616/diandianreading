@@ -1,3 +1,4 @@
+import { RoomStoreButton } from "../roomMarket/RoomStoreButton";
 // @refresh reset
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -1922,7 +1923,8 @@ export const NeonDioramaDesktop: React.FC<NeonDioramaDesktopProps> = ({
 
             <div className="neon-leva-frames">
               <div className="neon-leva-frames-head">
-                <span>切换内置书房主题</span>
+                <span>切换书房主题</span>
+                <RoomStoreButton />
               </div>
               <div className="neon-leva-theme-slots">
                 {STUDY_ROOM_THEMES.map((t) => (

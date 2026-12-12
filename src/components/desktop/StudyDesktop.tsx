@@ -10,6 +10,8 @@ import type {
 } from "../../types/desktop";
 import type { WeReadAuthRequest } from "../../lib/wereadAuth";
 import { IconBookOpen, IconClose, IconRefresh } from "../Icons";
+import { RoomStoreButton } from "../roomMarket/RoomStoreButton";
+import { fromDownload, rectStyle } from "../roomMarket/renderRoom";
 import { PullCordLamp } from "../ui/pull-cord-lamp";
 import {
   playWindowToggleSfx,
@@ -24,7 +26,9 @@ import {
   clampToThemeWalkableFloor,
   getStudyRoomTheme,
   loadSavedStudyRoomThemeId,
+  DEFAULT_STUDY_ROOM_THEME_ID,
   saveStudyRoomThemeId,
+  type StudyRoomThemeConfig,
   subscribeStudyRoomTheme,
   type StudyRoomThemeId,
 } from "./studyThemes";
@@ -175,8 +179,8 @@ function formatClock(date: Date): { clock: string; dateLine: string } {
  *   Open Notebook, Tall Oak Bookcase launching our 60fps 3D BookRailShelf drawer)
  * - Autonomous roaming Golden Retriever walking across the painted oak planks & woven wool rug
  */
-const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyRoomThemeId }> = ({
-  roomThemeId,
+const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomTheme: StudyRoomThemeConfig }> = ({
+  roomTheme,
   theme,
   railOpen,
   books,
@@ -220,7 +224,12 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
     setSoundVolume,
   } = useStudyMusic();
 
-  const roomTheme = useMemo(() => getStudyRoomTheme(roomThemeId), [roomThemeId]);
+  const layout = roomTheme.layout;
+  const box = (name: keyof NonNullable<typeof layout>["hotspots"]) =>
+    layout ? rectStyle(layout,layout.hotspots[name]) : undefined;
+  const effect = (name: keyof NonNullable<typeof layout>["anchors"]) =>
+    layout ? rectStyle(layout,layout.anchors[name]) : undefined;
+  const windowRect = layout?.sky.rect;
   const lastStageBoxRef = useRef<{ width: number; height: number; left: number; top: number } | null>(null);
   const [weatherOverride, setWeatherOverride] = useState<StudyAtmosphereOverride>(loadSavedOverride);
   const [customCity, setCustomCity] = useState<string>(loadSavedCity);
@@ -265,6 +274,9 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         height = Math.max(ch, sceneHeight * targetScaleW);
       }
 
+      // Community authors place controls anywhere within the stage.
+      // Keep all of their coordinates reachable, including in split windows.
+      if (roomTheme.layout) { width = cw; height = ch; }
       const rawLeft = cw * 0.5 - width * essentialMid;
       const left = Math.round(Math.min(0, Math.max(cw - width, rawLeft)));
       const top = Math.round((ch - height) * 0.5);
@@ -498,6 +510,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
           <span className="study-hud-clock-date">{dateLine}</span>
         </div>
 
+        <RoomStoreButton />
         <div ref={weatherPopRef} className="study-weather-anchor">
           <button
             type="button"
@@ -585,7 +598,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         {/* Tactile Ceiling Pull-Cord Lamp hanging cleanly in the open wall space between right curtain & oak bookcase */}
         <div
           ref={studyLampRef}
-          className="study-stage-lamp-mount"
+          className="study-stage-lamp-mount" style={effect("ceilingLamp")}
           title={theme === "light" ? "拉绳关灯 · 切换夜读书房" : "拉绳开灯 · 切换白昼书房"}
         >
           <PullCordLamp
@@ -602,8 +615,8 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
           />
         </div>
         {/* Layer 0: 60fps Live Real-Location Weather Canvas + 3D Swinging Glass Casement Sashes */}
-        <div className={`study-window-sky-slot ${windowSoundOpen ? "is-open" : ""}`}>
-          <StudyWindowSkyCanvas weather={resolvedWeather} windowOpen={windowSoundOpen} />
+        <div style={box("window")} className={`study-window-sky-slot ${windowSoundOpen ? "is-open" : ""}`}>
+          <StudyWindowSkyCanvas weather={resolvedWeather} windowOpen={windowSoundOpen} pixelated={layout?.sky.preset === "pixel-v1"} />
           <div className="study-window-closed-glare" aria-hidden="true" />
           <div className="study-window-casements" aria-hidden="true">
             <div className="study-casement-leaf is-left">
@@ -656,19 +669,19 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
 
         {/* Subtle warm bulb & tabletop glow when desk lamp is turned ON during daytime or sunset */}
         {!isNightRoom && deskLampOn && (
-          <div className="study-day-lamp-glow" aria-hidden="true" />
+          <div className="study-day-lamp-glow" style={layout ? {background: `radial-gradient(ellipse 13% 18% at ${effect("bulb")?.left} ${effect("bulb")?.top}, #ffe4a3a3, transparent)`} : undefined} aria-hidden="true" />
         )}
 
         {/* Layer 2: Ambient micro-life details anchored to exact painted objects */}
         {/* Rising steam wisps directly above the painted coffee mug */}
-        <div className={`study-mug-steam-anchor ${coffeePuff ? "is-puffed" : ""}`} aria-hidden="true">
+        <div style={effect("steam")} className={`study-mug-steam-anchor ${coffeePuff ? "is-puffed" : ""}`} aria-hidden="true">
           <span />
           <span />
           <span />
         </div>
 
         {/* Perspective-matched illustrated reading layout inside the painted MacBook screen (crisp at all sizes) */}
-        <div className="study-laptop-screen-overlay" aria-hidden="true">
+        <div className="study-laptop-screen-overlay" style={effect("screen")} aria-hidden="true">
           <div className="study-mini-os-bar">
             <span className="study-mini-os-dots">
               <i />
@@ -695,7 +708,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         {/* Layer 3: Interactive Room Hotspots (exact measured 16:9 bounding boxes) */}
         {/* 3a. Clickable Open Floor & Woven Wool Rug to summon Golden Retriever */}
         <div
-          className="study-hotspot-floor"
+          className="study-hotspot-floor" style={layout ? rectStyle(layout, layout.pet.floor) : undefined}
           onClick={handleFloorClick}
           title="点击木地板或地毯招呼小金毛跑过来"
         />
@@ -712,8 +725,8 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         {/* 3b. Interactive Window: click to "推窗听声" (3D casement swing + indoor breeze + ambient audio) */}
         {windowSoundOpen && (
           <>
-            <div className="study-window-indoor-glow" aria-hidden="true" />
-            <div className="study-window-breeze-ribbons" aria-hidden="true">
+            <div className="study-window-indoor-glow" style={box("window")} aria-hidden="true" />
+            <div className="study-window-breeze-ribbons" style={box("window")} aria-hidden="true">
               <span />
               <span />
               <span />
@@ -729,7 +742,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
 
         <button
           type="button"
-          className={`study-hotspot study-hotspot-window ${windowSoundOpen ? "is-open" : ""}`}
+          style={box("window")} className={`study-hotspot study-hotspot-window ${windowSoundOpen ? "is-open" : ""}`}
           onClick={handleToggleWindowSound}
           aria-pressed={windowSoundOpen}
           aria-label={windowSoundOpen ? `关上窗（停止${activeSoundLabel}）` : `推开窗听${activeSoundLabel}`}
@@ -745,7 +758,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         {windowSoundOpen && (
           <div
             ref={soundBarRef}
-            className="study-window-soundbar"
+            className="study-window-soundbar" style={layout && windowRect ? rectStyle(layout,[windowRect[0]+windowRect[2]/2, windowRect[1]+windowRect[3]]) : undefined}
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -808,7 +821,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         {/* 3c. Articulated Brass Desk Lamp Hotspot */}
         <button
           type="button"
-          className="study-hotspot study-hotspot-lamp"
+          className="study-hotspot study-hotspot-lamp" style={box("lamp")}
           onClick={handleToggleDeskLamp}
           aria-pressed={deskLampOn}
           aria-label={deskLampOn ? "关闭书桌台灯" : "打开书桌台灯"}
@@ -821,7 +834,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         {/* 3d. Ceramic Coffee Mug Hotspot */}
         <button
           type="button"
-          className="study-hotspot study-hotspot-mug"
+          className="study-hotspot study-hotspot-mug" style={box("mug")}
           onClick={handleCoffeeClick}
           aria-label="喝口热咖啡并叫小金毛过来"
         >
@@ -831,7 +844,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         </button>
 
         {/* 3e. Silver MacBook Laptop Hotspot + Hover Quick Actions */}
-        <div className="study-hotspot-laptop-group">
+        <div className="study-hotspot-laptop-group" style={box("laptop")}>
           <button
             type="button"
             className="study-hotspot study-hotspot-laptop"
@@ -851,7 +864,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         {/* 3f. Open Cream Notebook & Brass Pen Hotspot */}
         <button
           type="button"
-          className="study-hotspot study-hotspot-notebook"
+          className="study-hotspot study-hotspot-notebook" style={box("notebook")}
           onClick={onOpenDrafts}
           aria-label="打开创作草稿"
         >
@@ -863,7 +876,7 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
         {/* 3g. Tall Built-In White-Oak Bookcase Hotspot -> Launches Interactive 60fps 3D Shelf Drawer */}
         <button
           type="button"
-          className="study-hotspot study-hotspot-bookcase"
+          className="study-hotspot study-hotspot-bookcase" style={box("bookcase")}
           onClick={() => setBookcaseOpen(true)}
           aria-label={`打开我的 3D 书柜（共 ${uniqueBookCount} 本书）`}
         >
@@ -930,11 +943,47 @@ const NordicStorybookDesktop: React.FC<StudyDesktopProps & { roomThemeId: StudyR
 export const StudyDesktop: React.FC<StudyDesktopProps> = (props) => {
   const [roomThemeId, setRoomThemeId] = useState<StudyRoomThemeId>(loadSavedStudyRoomThemeId);
 
-  useEffect(() => subscribeStudyRoomTheme(setRoomThemeId), []);
-
+  const [download, setDownload] = useState<StudyRoomThemeConfig | null>(null);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => subscribeStudyRoomTheme(id => {
+    setRoomThemeId(id);
+    setRevision(n=>n+1);
+  }), []);
   useEffect(() => {
-    saveStudyRoomThemeId(roomThemeId);
-  }, [roomThemeId]);
+    if (!roomThemeId.startsWith("market:")) { setDownload(null); return; }
+    let closed = false;
+    let loaded: StudyRoomThemeConfig | undefined;
+    const id = roomThemeId.slice(7);
+    let sha256: string | undefined;
+    const unsubscribe = window.diandian.roomMarket.onDisabled(disabled => {
+      if (disabled.some(item => item.id === id &&
+        (!loaded || item.version === loaded.layout?.version && item.sha256 === sha256))) {
+        setDownload(null);
+        setRevision(n => n + 1);
+      }
+    });
+    void window.diandian.roomMarket.load(id).then(data => {
+      if (closed) return;
+      sha256 = data.sha256;
+      loaded = fromDownload(data);
+      setDownload(loaded);
+      if (data.notice) props.onNotify?.(data.notice, "info");
+    }).catch((e: unknown) => {
+      if (closed) return;
+      setDownload(null);
+      if (e instanceof Error && e.message.includes("[ROOM_DISABLED]")) {
+        saveStudyRoomThemeId(DEFAULT_STUDY_ROOM_THEME_ID);
+        props.onNotify?.("此书房版本已紧急停用，已切换到暖木绘本。可在商店查看其他版本。", "error");
+      } else {
+        props.onNotify?.("未能恢复下载的书房，已临时切换到暖木绘本，请在商店重新下载", "error");
+      }
+    });
+    return () => {
+      unsubscribe();
+      closed = true;
+      if (loaded) Object.values(loaded.assets).forEach(url => URL.revokeObjectURL(url));
+    };
+  }, [roomThemeId, revision]);
 
   if (roomThemeId === "neon-diorama") {
     const fallbackBookCount = Math.max(props.books.length, props.downloadFiles.length);
@@ -964,5 +1013,6 @@ export const StudyDesktop: React.FC<StudyDesktopProps> = (props) => {
     );
   }
 
-  return <NordicStorybookDesktop {...props} roomThemeId={roomThemeId} />;
+  const room = download?.id === roomThemeId ? download : getStudyRoomTheme(roomThemeId);
+  return <NordicStorybookDesktop key={room.id} {...props} roomTheme={room} />;
 };

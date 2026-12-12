@@ -35,6 +35,7 @@ import {
 } from "./companion/arcadeProtocol";
 import { TwinStore } from "./twin/twinStore";
 
+import { registerAccountIpc } from "./cloud/session";
 import { registerAppIpc } from "./ipc/appIpc";
 import { registerSettingsIpc } from "./ipc/settingsIpc";
 import { registerTwinIpc } from "./ipc/twinIpc";
@@ -48,8 +49,10 @@ import { registerObsidianIpc } from "./ipc/obsidianIpc";
 import { registerRouterIpc } from "./ipc/routerIpc";
 import { registerPetIpc } from "./ipc/petIpc";
 import { registerMusicIpc } from "./ipc/musicIpc";
+import { registerRoomMarketIpc } from "./roomMarket/ipc";
 import { registerFlashIpc } from "./ipc/flashIpc";
 import { registerTvIpc } from "./ipc/tvIpc";
+import { registerOfficialIpc } from "./cloud/official";
 import { registerCompanionIpc } from "./ipc/companionIpc";
 import {
   hooks,
@@ -77,6 +80,7 @@ hooks.createMainWindow = createMainWindow;
 
 function wireIpcHandlers(): void {
   registerAppIpc();
+  registerAccountIpc();
   registerSettingsIpc();
   registerTwinIpc();
   registerBrowserIpc();
@@ -89,9 +93,11 @@ function wireIpcHandlers(): void {
   registerRouterIpc();
   registerPetIpc();
   registerMusicIpc();
+  registerRoomMarketIpc();
   registerFlashIpc();
   registerTvIpc();
   registerCompanionIpc();
+  registerOfficialIpc();
 }
 
 

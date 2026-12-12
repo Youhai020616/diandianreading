@@ -4,11 +4,12 @@ import roomNightOnUrl from "../../assets/study-room/room-night-on.webp";
 import roomSunsetUrl from "../../assets/study-room/room-sunset.webp";
 import neonDioramaPreviewUrl from "../../assets/study-room/neon-diorama-preview.webp";
 
-export type StudyRoomThemeId = "nordic-storybook" | "neon-diorama";
+export type StudyRoomThemeId = "nordic-storybook" | "neon-diorama" | `market:${string}`;
 export type StudyRoomRendererKind = "illustrated" | "three-diorama";
 
 export interface StudyRoomThemeConfig {
   id: StudyRoomThemeId;
+  layout?: import("../../types/desktop/roomMarket").RoomManifest;
   /** Rendering engine used by this room theme. */
   renderer: StudyRoomRendererKind;
   /** Short Chinese display name shown in theme picker. */
@@ -119,10 +120,14 @@ export function getStudyRoomTheme(id?: string | null): StudyRoomThemeConfig {
   );
 }
 
+function validThemeId(value: string) {
+  return STUDY_ROOM_THEMES.some(t => t.id === value) || /^market:[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]{1,39}$/.test(value);
+}
+
 export function loadSavedStudyRoomThemeId(): StudyRoomThemeId {
   try {
     const saved = window.localStorage.getItem(ROOM_THEME_STORAGE_KEY);
-    if (saved && STUDY_ROOM_THEMES.some((theme) => theme.id === saved)) {
+    if (saved && validThemeId(saved)) {
       return saved as StudyRoomThemeId;
     }
   } catch {
@@ -148,7 +153,7 @@ export function subscribeStudyRoomTheme(
   if (typeof window === "undefined") return () => undefined;
   const onChange = (event: Event) => {
     const custom = event as CustomEvent<StudyRoomThemeId>;
-    if (custom.detail && STUDY_ROOM_THEMES.some((theme) => theme.id === custom.detail)) {
+    if (typeof custom.detail === "string" && validThemeId(custom.detail)) {
       listener(custom.detail);
     }
   };

@@ -41,6 +41,7 @@ import { LibraryView } from "./components/LibraryView";
 import { LocalReader } from "./components/LocalReader";
 import { NotebookView } from "./components/NotebookView";
 import { RouterView } from "./components/RouterView";
+import { AccountDialog } from "./components/cloud/AccountDialog";
 import { SettingsModal } from "./components/SettingsModal";
 import { StudioView } from "./components/StudioView";
 import { WeReadQrModal } from "./components/WeReadQrModal";
@@ -945,6 +946,15 @@ export const App: React.FC = () => {
   );
 
   const [petVisible, setPetVisible] = useState(true);
+  const [accountIntent, setAccountIntent] = useState<"account" | "resume" | null>(null);
+  const accountOpen = accountIntent !== null;
+  useEffect(() => {
+    const open = (event: Event) =>
+      setAccountIntent(event instanceof CustomEvent && event.detail === "resume" ? "resume" : "account");
+    window.addEventListener("diandian:login", open);
+    const dispose = window.diandian.account?.onChange(() => window.dispatchEvent(new Event("diandian:account")));
+    return () => { window.removeEventListener("diandian:login", open); dispose?.(); };
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cookieModalOpen, setCookieModalOpen] = useState(false);
   const [childModalOpen, setChildModalOpen] = useState(false);
@@ -1255,6 +1265,7 @@ export const App: React.FC = () => {
     void window.diandian.browser.setSuppressed(
       reading
       || settingsOpen
+      || accountOpen
       || cookieModalOpen
       || childModalOpen
       || historyImportOpen
@@ -1266,6 +1277,7 @@ export const App: React.FC = () => {
   }, [
     reading,
     settingsOpen,
+    accountOpen,
     cookieModalOpen,
     childModalOpen,
     historyImportOpen,
@@ -2294,6 +2306,15 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {accountOpen && (
+        <AccountDialog
+          onClose={() => setAccountIntent(null)}
+          onSignedIn={accountIntent === "resume" ? (notice) => {
+            setAccountIntent(null);
+            notify(notice, "success");
+          } : undefined}
+        />
+      )}
       <SettingsModal
         open={settingsOpen}
         initial={modelSettings}

@@ -50,6 +50,14 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v7
+      - name: Check public release contents
+        shell: bash
+        run: |
+          ignored=$(git ls-files --cached --ignored --exclude-from=.gitignore)
+          if [[ -n "$ignored" ]]; then
+            echo "::error::The release contains tracked files excluded by .gitignore. Review git ls-files -ci --exclude-from=.gitignore."
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           version: 10.15.0
@@ -59,6 +67,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm dist:${{ matrix.platform }}
+        env:
+          DIANDIAN_MARKET_PUBLIC_KEY: ${{ vars.DIANDIAN_MARKET_PUBLIC_KEY }}
       - name: Mount and launch the Mac app
         if: runner.os == 'macOS'
         run: |

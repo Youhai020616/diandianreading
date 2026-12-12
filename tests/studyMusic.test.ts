@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   collectAudioFilesFromPaths,
   extractLocalTrackRecord,
@@ -56,6 +56,9 @@ import {
   TONEARM_OUTER_GROOVE_DEG,
   TONEARM_PARKED_DEG,
 } from "../src/components/desktop/vinylHelpers";
+
+// The Spotify parsing tests need neither the system shell nor an Electron binary.
+vi.mock("electron", () => ({}));
 
 const tempDirs: string[] = [];
 

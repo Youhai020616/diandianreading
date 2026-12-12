@@ -1,0 +1,122 @@
+/* Keep the public site's paper, handwriting and highlighter. Use its editorial
+   face for form controls, account identifiers and tabular numbers. */
+body, .nav { transition: none }
+@media (prefers-color-scheme: dark) {
+  body:has(#root:empty) { background: #111317 }
+}
+.ac-market { margin-left: auto; font-size: 14px; color: var(--ink-2) }
+.ac-market:hover { color: var(--ink) }
+.ac-market + .theme-btn { margin-left: 0 }
+.lang-switch button {
+  height: 28px; padding: 0 11px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--ink-2); font: 12.5px var(--hand); cursor: pointer;
+}
+.lang-switch [aria-pressed=true] { background: var(--ink); color: var(--paper) }
+.ac {
+  padding-block: clamp(36px, 7vw, 90px);
+  overflow-wrap: anywhere;
+  font: 15px/1.65 var(--editorial);
+  --alert: #a33426;
+}
+.dark .ac { --alert: #ffaf9e }
+.ac button { cursor: pointer; font-family: inherit }
+.ac button:disabled { opacity: .6; cursor: default; transform: none; box-shadow: none }
+.ac .btn {
+  height: auto; min-height: 46px; justify-content: center;
+  font-size: 15px; font-weight: 550; letter-spacing: .02em; border-radius: 8px;
+}
+.ac .btn:not(.btn-ghost) { background-color: var(--accent-hover) }
+.dark .ac .btn:not(.btn-ghost) { color: var(--paper) }
+.ac .btn-sm { min-height: 38px; font-size: 14px }
+.ac .btn:not(.btn-ghost):enabled:hover { filter: brightness(.94) }
+.ac-link { color: var(--hand-ink); padding: 0; min-height: 36px; font-size: 14px; border: none; background: none }
+.ac-link:not(:disabled):hover { text-decoration: underline; text-underline-offset: 3px }
+.ac-paper {
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 16px;
+  padding: clamp(24px, 4.6vw, 48px); box-shadow: var(--shadow); min-width: 0;
+}
+.ac-paper .eyebrow, .ac aside .eyebrow { font: 12px var(--hand); color: var(--ink-2); margin-bottom: 14px }
+.ac h1 { line-height: 1.35 }
+.ac h2 { font: 22px var(--hand); margin: 32px 0 14px }
+.ac-copy { margin: 18px 0 22px; color: var(--ink-2) }
+.ac-note { font-size: 13px; color: var(--ink-2); border-top: 1px solid var(--rule); margin: 24px 0 0; padding-top: 20px }
+.ac-warning, .ac-error, .ac-list blockquote {
+  padding: 12px 16px; margin: 16px 0; border-left: 3px solid var(--tape);
+  font-size: 14px; background: var(--note);
+}
+.ac-error { color: var(--alert); border-color: currentColor }
+.ac-error button { display: block }
+.ac-loading { color: var(--ink-2); text-align: center }
+.ac-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px }
+.ac-choice { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0 0 }
+.ac-choice button { flex: 1 0 auto }
+.ac-auth { max-width: 494px; margin: 0 auto }
+.ac-auth > .ac-link { display: block; width: fit-content; margin: 14px auto 0 }
+.ac-auth label { display: block; font-size: 14px }
+.ac-auth input {
+  display: block; width: 100%; margin-top: 7px; padding: 0 14px; height: 48px;
+  border: 1px solid var(--border); border-radius: 8px; color: var(--ink);
+  font: 16px var(--editorial); background: var(--card);
+}
+.ac-auth input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.ac-auth input:read-only { color: var(--ink-2); background: var(--soft) }
+.ac-auth input[name=code] { font: 20px var(--mono); letter-spacing: .35em }
+.ac-auth .ac-row { margin: 4px 0 12px }
+.ac-auth [type=submit] { width: 100%; margin-top: 22px }
+.ac-or {
+  display: flex; align-items: center; gap: 14px; margin: 14px 0;
+  color: var(--ink-2); font-size: 13px;
+}
+.ac-or::before, .ac-or::after { content: ""; flex: 1; height: 1px; background: var(--rule) }
+.ac .ac-google { width: 100%; padding-inline: 10px; background: var(--card); border-color: var(--border) }
+.ac-google svg { flex-shrink: 0 }
+.ac .ac-google:enabled:hover { background: var(--soft) }
+.ac-layout { display: grid; grid-template-columns: minmax(165px, 22%) minmax(0, 1fr); gap: clamp(28px, 6vw, 86px) }
+.ac aside { padding-block: 22px; font-size: 14px }
+.ac aside nav { border-top: 1px solid var(--rule); padding-top: 20px; margin-top: 22px; display: grid; gap: 5px }
+.ac aside a { display: block; padding: 11px 16px; border-radius: 7px; font: 18px var(--hand) }
+.ac aside a:hover { background: var(--soft) }
+.ac aside [aria-current=page] { background: var(--mark); color: var(--hand-ink) }
+.ac-details { margin: 28px 0 22px }
+.ac-details div {
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 14px;
+  padding: 14px 0; border-bottom: 1px solid var(--rule);
+}
+.ac-details dt { color: var(--ink-2) }
+.ac-details dd { margin: 0; font-weight: 500 }
+.ac-details code { user-select: all }
+.ac-list { list-style: none; margin: 0 0 16px; padding: 0 }
+.ac-list li { padding: 16px 0; border-top: 1px solid var(--rule) }
+.ac-list p { margin: 5px 0 0; color: var(--ink-2); font-size: 13px }
+.ac-list blockquote { white-space: pre-line; margin-bottom: 0 }
+.ac-tag { display: inline-block; border-radius: 5px; font-size: 13px; background: var(--mark); color: var(--hand-ink); padding: 3px 10px }
+.ac-balance {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; background: var(--soft);
+  padding: 22px; margin: 24px 0; border-radius: 12px; color: var(--ink-2); font-size: 14px;
+}
+.ac-balance strong { display: block; font-weight: 550; font-size: clamp(20px, 3vw, 30px); color: var(--ink) }
+.ac-balance div:first-child strong { color: var(--hand-ink) }
+.ac-deltas { text-align: right; margin-left: auto; font-size: 14px }
+.ac-deltas div:last-child { color: var(--ink-2) }
+.ac-deltas, .ac-balance { font-variant-numeric: tabular-nums }
+@media (max-width: 720px) {
+  .ac { padding-block: 24px 48px }
+  .ac-layout { grid-template-columns: minmax(0, 1fr); gap: 20px }
+  .ac aside { padding: 0 }
+  .ac aside .eyebrow { display: none }
+  .ac aside nav { display: flex; flex-wrap: wrap; border-top: 0; margin-top: 12px; padding: 0 }
+  .ac aside a { flex: auto; font-size: 16px; text-align: center; padding: 10px 6px }
+}
+@media (max-width: 480px) {
+  .nav .brand { font-size: 16px; gap: 6px }
+  .nav .lang-switch button { padding: 0 8px }
+  .ac { padding-inline: 14px }
+  .ac-paper { padding: 24px 18px }
+  .ac aside a { font-size: 14px }
+  .ac-balance { padding: 15px }
+  .ac-choice { gap: 8px }
+  .ac-choice .btn { padding-inline: 12px }
+}
+@media (max-width: 360px) {
+  .nav .brand span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+}

@@ -26,6 +26,7 @@ import {
 } from "./askPanel/askPanelShared";
 import { ChatHistoryPopover } from "./askPanel/ChatHistoryPopover";
 import { ChatMessageItem } from "./askPanel/ChatMessageItem";
+import { OfficialAskPanel } from "./cloud/OfficialAskPanel";
 import { ContextZone } from "./askPanel/ContextZone";
 import { contextSubject } from "../lib/chatSessions";
 
@@ -87,6 +88,7 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
+  const [official, setOfficial] = useState(false);
 
   useEffect(() => {
     onRunningChange?.(running);
@@ -276,13 +278,13 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
     onConsumePendingPrompt();
     // A self-contained prompt hides the automatic context chip; the user can still add it back.
     if (standalone && autoContext) setDismissedAutoId(autoContext.id);
-    if (autoSend && modelSettings?.hasApiKey && !running) {
+    if (autoSend && !official && modelSettings?.hasApiKey && !running) {
       void sendPrompt(text, undefined, undefined, standalone ? "" : contextSubject(autoContext));
     } else {
       setInput(text);
       setComposerFocusTick((n) => n + 1);
     }
-  }, [pendingPrompt, onConsumePendingPrompt, modelSettings?.hasApiKey, running, sendPrompt, autoContext]);
+  }, [pendingPrompt, onConsumePendingPrompt, modelSettings?.hasApiKey, running, sendPrompt, autoContext, official]);
 
   useEffect(() => {
     const job = pendingPersistRef.current;
@@ -654,6 +656,7 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
           {onDragStart && (
             <PaneDragGrip paneId="ai" label="问点点" onDragStart={onDragStart} />
           )}
+          {!official && <>
           <button
             type="button"
             className="ai-header-icon-btn ai-header-new-chat"
@@ -686,6 +689,7 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
               onDelete={(e, id) => void handleDeleteSession(e, id)}
             />
           )}
+          </>}
         </div>
 
         <span className="ai-drawer-brand-whisper">问点点</span>
@@ -702,7 +706,12 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
         />
       </header>
 
-      {isEmpty ? (
+      <div className="dd-ai-mode" role="group" aria-label="问点点服务来源">
+        <button type="button" aria-pressed={!official} title="使用本机配置的模型，不扣书豆" onClick={()=>setOfficial(false)}>自带 Key</button>
+        <button type="button" aria-pressed={official} disabled={running} onClick={()=>{setHistoryOpen(false);setOfficial(true);}}>官方 AI · 书豆</button>
+      </div>
+
+      {official ? <OfficialAskPanel/> : isEmpty ? (
         /* New Chat Centered Stage: Calm Brand Hero + Unified Composer Card + Responsive Starter Grid */
         <div className="ai-empty-stage">
           <div className="ai-empty-center-stack">

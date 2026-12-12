@@ -4,6 +4,7 @@ import type { ResolvedStudyWeather } from "./studyWeather";
 interface StudyWindowSkyCanvasProps {
   weather: ResolvedStudyWeather;
   windowOpen?: boolean;
+  pixelated?: boolean;
 }
 
 interface CloudSpec {
@@ -26,6 +27,7 @@ interface CloudSpec {
 export const StudyWindowSkyCanvas: React.FC<StudyWindowSkyCanvasProps> = ({
   weather,
   windowOpen = false,
+  pixelated = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -104,7 +106,7 @@ export const StudyWindowSkyCanvas: React.FC<StudyWindowSkyCanvasProps> = ({
 
     const measureCanvas = () => {
       const rect = canvas.getBoundingClientRect();
-      targetDpr = Math.min(2, window.devicePixelRatio || 1);
+      targetDpr = pixelated ? 0.33 : Math.min(2, window.devicePixelRatio || 1);
       targetW = Math.max(160, Math.round(rect.width));
       targetH = Math.max(120, Math.round(rect.height));
     };
@@ -481,7 +483,7 @@ export const StudyWindowSkyCanvas: React.FC<StudyWindowSkyCanvasProps> = ({
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [weather, windowOpen]);
+  }, [weather, windowOpen, pixelated]);
 
-  return <canvas ref={canvasRef} className="study-sky-canvas" aria-hidden="true" />;
+  return <canvas ref={canvasRef} className="study-sky-canvas" style={pixelated ? { imageRendering: "pixelated" } : undefined} aria-hidden="true" />;
 };

@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fileNameTitle, isSameBookTitle } from "../electron/cards/bookTitleMatch";
 import { isAllowedCardSandboxUrl } from "../electron/cards/cardBaker";
 import {
   extractConceptVisualFromDraft,
   renderConceptVisualHtml,
 } from "../electron/cards/conceptVisualTemplates";
+
+// Importing cardBaker must not trigger Electron's binary installer in a test worker.
+vi.mock("electron", () => ({}));
 
 describe("Xiaohongshu 3D Book Cover & 4-Archetype Visual Studio", () => {
   const TINY_PNG_DATA_URL =

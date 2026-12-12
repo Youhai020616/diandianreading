@@ -1,6 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "trailingSlash": true,
+  "rewrites": [
+    { "source": "/market/:roomId", "destination": "/market/index.html" },
+    { "source": "/market/:roomId/", "destination": "/market/index.html" },
+    { "source": "/en/market/:roomId", "destination": "/en/market/index.html" },
+    { "source": "/en/market/:roomId/", "destination": "/en/market/index.html" }
+  ],
   "headers": [
     {
       "source": "/assets/(.*)",
@@ -63,6 +69,15 @@
         { "key": "X-Frame-Options", "value": "DENY" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" }
+      ]
+    },
+    {
+      "source": "/(login|authorize|account|creator|v1/web)(/.*)?",
+      "headers": [
+        { "key": "Cache-Control", "value": "private, no-store" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" },
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'none'" }
       ]
     }
   ]

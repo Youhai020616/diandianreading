@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json",
     "verify:seo": "node scripts/verify-seo.mjs",
-    "check": "pnpm typecheck && pnpm build && pnpm run verify:seo"
+    "test:account": "node --test scripts/account.test.mjs scripts/middleware.test.mjs",
+    "check": "pnpm typecheck && pnpm run test:account && pnpm build && pnpm run verify:seo"
   },
   "dependencies": {
     "lxgw-wenkai-webfont": "1.7.0",

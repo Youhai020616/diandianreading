@@ -7,6 +7,33 @@ import type {
 } from "../src/types/desktop";
 
 const desktopApi = {
+  account: {
+    current: () => ipcRenderer.invoke("account:current"),
+    canRemember: () => ipcRenderer.invoke("account:can-remember"),
+    browser: (remember) => ipcRenderer.invoke("account:browser", remember),
+    cancelBrowser: () => ipcRenderer.invoke("account:cancel-browser"),
+    code: (email: string) => ipcRenderer.invoke("account:code", email),
+    verify: (email: string, code: string, remember: boolean) => ipcRenderer.invoke("account:verify", email, code, remember),
+    logout: () => ipcRenderer.invoke("account:logout"),
+    onChange: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("account:changed", listener);
+      return () => { ipcRenderer.removeListener("account:changed", listener); };
+    },
+  },
+  official: {
+    wallet: (accountId, cursor) => ipcRenderer.invoke("official:wallet", accountId, cursor),
+    redeem: (accountId, code) => ipcRenderer.invoke("official:redeem", accountId, code),
+    models: (accountId) => ipcRenderer.invoke("official:models", accountId),
+    run: (accountId, runId) => ipcRenderer.invoke("official:run", accountId, runId),
+    ask: (input) => ipcRenderer.invoke("official:ask", input),
+    stop: (turn) => ipcRenderer.invoke("official:stop", turn),
+    onDelta: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: { clientTurnId: string; text: string }) => callback(value);
+      ipcRenderer.on("official:delta", listener);
+      return () => { ipcRenderer.removeListener("official:delta", listener); };
+    },
+  },
   app: {
     info: () => ipcRenderer.invoke("app:info"),
     setTheme: (theme: "light" | "dark") => ipcRenderer.invoke("app:set-theme", theme),
@@ -43,6 +70,25 @@ const desktopApi = {
         ipcRenderer.removeListener("app:menu-action", listener);
       };
     },
+  },
+  roomMarket: {
+    catalog: () => ipcRenderer.invoke("rooms:catalog"),
+    onDisabled: callback => {
+      const listener = (_event: Electron.IpcRendererEvent, disabled: import("../src/types/desktop/roomMarket").DisabledRoom[]) => callback(disabled);
+      ipcRenderer.on("rooms:disabled", listener);
+      return () => ipcRenderer.removeListener("rooms:disabled", listener);
+    },
+    preview: (id, light) => ipcRenderer.invoke("rooms:preview", id, light),
+    downloads: () => ipcRenderer.invoke("rooms:downloads"),
+    install: (id, version) => ipcRenderer.invoke("rooms:install", id, version),
+    cancel: id => ipcRenderer.invoke("rooms:cancel", id),
+    load: id => ipcRenderer.invoke("rooms:load", id),
+    rollback: id => ipcRenderer.invoke("rooms:rollback", id),
+    remove: id => ipcRenderer.invoke("rooms:remove", id),
+    submit: input => ipcRenderer.invoke("rooms:submit", input),
+    submissions: () => ipcRenderer.invoke("rooms:submissions"),
+    withdraw: (account, id) => ipcRenderer.invoke("rooms:withdraw", account, id),
+    unlist: (account, id) => ipcRenderer.invoke("rooms:unlist", account, id),
   },
   settings: {
     getModel: () => ipcRenderer.invoke("settings:get-model"),

@@ -1,0 +1,147 @@
+.dd-account {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 24px 80px #0c203c38;
+  border-radius: 20px;
+  width: min(450px, 92vw);
+  max-height: 85vh;
+  overflow: auto;
+  padding: 24px;
+  margin: auto;
+  font:
+    14px/1.6 -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.dd-account::backdrop {
+  background: #0f233d57;
+  backdrop-filter: blur(5px);
+}
+.dd-account h2,
+.dd-account p {
+  margin: 0;
+}
+.dd-account h2 {
+  font-size: 21px;
+  color: var(--ink);
+}
+.dd-account p,
+.dd-account small {
+  color: var(--ink-secondary);
+}
+.dd-account-head,
+.dd-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dd-account-head {
+  position: relative;
+  margin-bottom: 18px;
+}
+.dd-account-head.is-intro {
+  display: block;
+  text-align: center;
+}
+.dd-account-head.is-intro .dd-account-close {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+}
+.dd-login-logo {
+  display: block;
+  margin: 0 auto 12px;
+  width: 54px;
+  height: 54px;
+}
+.dd-account .dd-login-actions {
+  display: grid;
+  gap: 11px;
+}
+.dd-account .dd-login-actions .btn {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+}
+.dd-account .dd-login-email {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--ink);
+  border-radius: 10px;
+}
+.dd-account .dd-login-email:hover {
+  background: var(--surface-tint);
+}
+.dd-account .dd-fine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.dd-account .dd-fine svg {
+  flex-shrink: 0;
+}
+.dd-login-actions .dd-remember {
+  margin: 5px 0 0;
+}
+.dd-account .dd-remember input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.dd-account-head button {
+  flex: none;
+}
+.dd-account form {
+  display: grid;
+  gap: 14px;
+}
+.dd-account label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+.dd-account label.dd-remember {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.dd-account input:not([type="checkbox"]) {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--canvas-subtle);
+  padding: 11px 12px;
+  font: inherit;
+}
+.dd-account .btn.primary {
+  background: #2863d5;
+  color: white;
+  padding: 10px 15px;
+  border-radius: 10px;
+}
+.dd-account-note,
+.dd-account p[role] {
+  color: var(--ink-secondary);
+  background: var(--surface-tint);
+  padding: 12px 15px;
+  border-radius: 12px;
+  margin-top: 16px;
+  font-size: 13px;
+}
+.dd-account p[role] {
+  margin: 8px 0 15px;
+}
+.dd-account p[role="alert"] {
+  background: #ba383611;
+  color: #cb5950;
+}

@@ -88,7 +88,7 @@ flowchart LR
 
 ### 2. Send books to WeRead or Kindle
 - Send downloaded EPUB / PDF / MOBI / AZW3 / TXT files to your WeRead shelf in one click. WeRead's web version has no upload API, so the first upload shows a QR code; scan it with WeChat and the book you were sending uploads right after.
-- Or email books to your Kindle; the SMTP authorization code is encrypted with the system keychain.
+- You can also email books to your Kindle. The app saves the SMTP authorization code on your device.
 
 ### 3. Two ways to read, with Chinese–English translation
 - **Built-in browser on the right**: read WeRead's web version directly, with shortcuts to Douban, Xiaohongshu and the WeChat Official Accounts dashboard; each account keeps its cookies separate. Select text to save it as a note, ask 问点点 about it, or drop it into a draft.
@@ -179,6 +179,14 @@ pnpm dist:win    # Windows x64
 pnpm dist:linux  # Linux x64
 ```
 
+### Local Features and Optional Services
+
+You can read local books, use built-in study rooms, and bring your own API key (BYOK) for AI co-reading without a diandianreading account. In BYOK mode, the app sends your questions and relevant context directly to the model endpoint you configure.
+
+In a development setup connected to the account service, click **登录点点** in the sidebar. Confirm the account in your system browser to return to the app, or choose email verification in the app. The website lets you view your balance, submissions and signed-in devices. Signing out of the desktop app leaves your web session active.
+
+The development version includes client code for optional accounts, a [study room store](./docs/room-market/README.md), and hosted AI. These services have yet to launch publicly, and the v2.0.0-beta.6 release does not include these features. Authors can create and validate rooms locally using the [room package specification](./docs/room-market/architecture.md) (in Chinese). See [SECURITY.md](./SECURITY.md) for details on what the app sends when you submit a room or ask the hosted AI a question.
+
 ### Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -244,11 +252,11 @@ flowchart TB
 See **[SECURITY.md](./SECURITY.md)** for the full threat model and security boundaries:
 
 - **Zero-trust IPC**: All windows run with `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`; every `ipcMain` handler is registered through `TrustedIpcRegistry` and validates both `senderFrame === mainFrame` and exact app entry URL matching.
-- **Keychain-backed secrets**: LLM API keys, DeepL keys, and Kindle SMTP passwords are encrypted via Electron `safeStorage` (`0700` dir / `0600` atomic file writes) and never enter logs, overlay YAML files, or renderer state.
+- **Local credential storage** uses Electron `safeStorage` when available. Without system encryption, saving a new primary model key in plaintext requires consent, and the app refuses to save DeepL keys. Kindle SMTP codes and separate model keys for companion characters may be stored unencrypted.
 - **Sandboxed EPUB & card rendering**: EPUB chapters render inside scriptless sandboxed iframes with strict decompression caps (`epubLimits.ts`); share cards and posters render inside a network-blocked `htmlcard://` partition.
 
 ---
 
 ## License
 
-diandianreading is open source under the [MIT License](./LICENSE). Third-party components bundled with the app (Electron, DeepSeek Harness, foliate-js, heartleo/zlib and others) keep their own open-source licenses; see their LICENSE files and [`public/licenses/`](./public/licenses/).
+The desktop client and public website in this repository are open source under the [MIT License](./LICENSE). The backend and administration console are closed source and maintained separately. Bundled third-party components (Electron, DeepSeek Harness, foliate-js, heartleo/zlib and others) retain their own licenses. See their LICENSE files and [`public/licenses/`](./public/licenses/).

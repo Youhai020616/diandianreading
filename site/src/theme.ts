@@ -4,7 +4,7 @@ export type Theme = "day" | "night";
 const KEY = "diandian-site-theme";
 
 /** `?theme=night|day` wins (handy for sharing and screenshots), then the last choice, then the system. */
-function detectClientTheme(): Theme {
+export function detectClientTheme(): Theme {
   if (typeof window === "undefined") return "day";
   try {
     const param = new URLSearchParams(window.location.search).get("theme");

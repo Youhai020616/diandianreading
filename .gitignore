@@ -11,6 +11,17 @@ Thumbs.db
 *.pem
 *.key
 
+# Keep server code and unpublished room samples out of the public client.
+# Root anchors leave electron/cloud/ and src/components/cloud/ visible.
+/cloud/
+/server/
+/admin/
+/docs/cloud/
+/docs/room-market/demo/
+/site/admin/
+/site/src/admin/
+/site/vite.admin.config.*
+
 # Node / Electron / Vite build artifacts
 node_modules/
 dist/
