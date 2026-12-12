@@ -7,7 +7,6 @@ export const accountPaths = {
   account: "/account/",
   devices: "/account/devices/",
   wallet: "/account/wallet/",
-  creator: "/creator/",
 } as const;
 
 export type AccountPage = keyof typeof accountPaths;
@@ -18,7 +17,6 @@ export const titles: Record<AccountPage, Record<Lang, string>> = {
   account: { zh: "个人中心", en: "My account" },
   devices: { zh: "设备管理", en: "Devices" },
   wallet: { zh: "我的钱包", en: "Wallet" },
-  creator: { zh: "我的投稿", en: "My submissions" },
 };
 
 export function accountPage(path: string) {
@@ -32,8 +30,15 @@ export function accountHref(page: AccountPage, lang: Lang) {
   return accountPaths[page] + (lang === "en" ? "?lang=en" : "");
 }
 
+export type Section = Exclude<AccountPage, "login" | "authorize">;
+
+export function accountSection(path: string): Section | undefined {
+  const page = accountPage(path);
+  if (page !== "login" && page !== "authorize") return page;
+}
+
 export type Intent =
-  | { page: Exclude<AccountPage, "login" | "authorize"> }
+  | { page: Section }
   | { page: "authorize"; request: string };
 
 export function googleSignInFailed(page: AccountPage, query: URLSearchParams) {

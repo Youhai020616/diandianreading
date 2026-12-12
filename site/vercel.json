@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "trailingSlash": true,
+  "redirects": [
+    { "source": "/creator", "destination": "/account/", "permanent": false },
+    { "source": "/creator/", "destination": "/account/", "permanent": false },
+    { "source": "/creator/index.html", "destination": "/account/", "permanent": false }
+  ],
   "rewrites": [
     { "source": "/market/:roomId", "destination": "/market/index.html" },
     { "source": "/market/:roomId/", "destination": "/market/index.html" },

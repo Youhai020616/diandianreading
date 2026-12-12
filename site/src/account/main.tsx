@@ -5,19 +5,22 @@ import { detectClientTheme, useTheme } from "../theme";
 import { Account } from "./Account";
 import { api, ApiError, type Session } from "./api";
 import { Loading, Problem, Resource } from "./controls";
-import { accountHref, accountPage, googleSignInFailed, intentHref, readIntent, titles } from "./routes";
+import {
+  accountHref, accountPage, accountSection, googleSignInFailed, intentHref, readIntent, titles,
+  type AccountPage, type Intent, type Section,
+} from "./routes";
 import { Authorize, googleReturnLang, sessionChannel, SignIn } from "./SignIn";
 import "../styles.css";
 import "./account.css";
 
-const page = accountPage(location.pathname) ?? "login";
+const initialPage = accountPage(location.pathname) ?? "login";
 const query = new URLSearchParams(location.search);
-const intent = readIntent(page, query);
-const googleError = googleSignInFailed(page, query);
+const initialIntent = readIntent(initialPage, query);
+const googleError = googleSignInFailed(initialPage, query);
 const returnLang = googleReturnLang();
 const initialLang = resolveLegacyLangQuery(location.search) ?? returnLang ?? "zh";
-if (intent && (googleError || returnLang)) {
-  history.replaceState(null, "", intentHref(intent, initialLang, page === "login"));
+if (initialIntent && (googleError || returnLang)) {
+  history.replaceState(null, "", intentHref(initialIntent, initialLang, initialPage === "login"));
 }
 // The private CSP excludes the public site's inline theme script.
 document.documentElement.classList.toggle("dark", detectClientTheme() === "night");
@@ -27,8 +30,9 @@ function Redirect({ lang, href }: { lang: Lang; href: string }) {
   return <Loading lang={lang} />;
 }
 
-function Screen({ lang, session }: { lang: Lang; session: Session | null }) {
-  if (!intent) return null;
+function Screen({ page, intent, lang, session, navigate }: {
+  page: AccountPage; intent: Intent; lang: Lang; session: Session | null; navigate: (next: Section) => void;
+}) {
   const login = intentHref(intent, lang, true);
   if (page === "login") {
     if (session) return <Redirect lang={lang} href={intentHref(intent, lang)} />;
@@ -40,10 +44,12 @@ function Screen({ lang, session }: { lang: Lang; session: Session | null }) {
   if (intent.page === "authorize") {
     return <Authorize lang={lang} session={session} requestId={intent.request} switchUrl={login} />;
   }
-  return <Account lang={lang} session={session} page={page} />;
+  return <Account lang={lang} session={session} page={intent.page} navigate={navigate} />;
 }
 
 function AccountSite() {
+  const [page, setPage] = useState<AccountPage>(initialPage);
+  const intent = readIntent(page, query);
   const [lang, setLang] = useState<Lang>(initialLang);
   const zh = lang === "zh";
   const { theme, choose } = useTheme();
@@ -52,7 +58,25 @@ function AccountSite() {
   useEffect(() => {
     document.documentElement.lang = zh ? "zh-CN" : "en";
     document.title = titles[page][lang] + (zh ? " · 点点读书" : " · diandianreading");
-  }, [lang, zh]);
+  }, [page, lang, zh]);
+
+  function navigate(next: Section) {
+    if (next === page) return;
+    history.pushState(null, "", accountHref(next, lang));
+    setPage(next);
+  }
+
+  useEffect(() => {
+    if (initialPage === "login" || initialPage === "authorize") return;
+    function restoreSection() {
+      const next = accountSection(location.pathname);
+      if (!next) return location.reload();
+      setPage(next);
+      setLang(resolveLegacyLangQuery(location.search) ?? "zh");
+    }
+    window.addEventListener("popstate", restoreSection);
+    return () => window.removeEventListener("popstate", restoreSection);
+  }, []);
 
   return <>
     <header className="nav">
@@ -79,7 +103,9 @@ function AccountSite() {
       </div>
     </header>
     <main className="wrap ac">
-      {intent ? <Resource lang={lang} load={api.session}>{session => <Screen lang={lang} session={session} />}</Resource>
+      {intent ? <Resource lang={lang} load={api.session}>{session =>
+        <Screen lang={lang} session={session} page={page} intent={intent} navigate={navigate} />
+      }</Resource>
         : <section className="ac-paper ac-auth">
           <h1 className="h3">{titles.authorize[lang]}</h1>
           <Problem lang={lang} context="authorize" error={new ApiError(400)} />

@@ -12,8 +12,6 @@
 .mk-status span:empty { display:none }
 .mk-status button { margin-left:auto; color:var(--accent); background:transparent; border:0; font-size:inherit }
 .mk-status button:disabled { opacity:.6 }
-.mk-status a { padding-left:15px; border-left:1px solid var(--rule); color:var(--hand-ink) }
-.mk-status a:hover { text-decoration:underline }
 .mk-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); gap:26px }
 .mk-card { overflow:hidden; border:1px solid var(--rule); border-radius:14px; background:var(--surface); transition:box-shadow .2s,transform .2s }
 .mk-card:only-child { max-width:500px }
@@ -53,7 +51,6 @@
 @media(max-width:520px) {
   .mk-status { font-size:13px; gap:6px }
   .mk-status span:nth-child(2) { order:1; flex-basis:100%; color:var(--muted) }
-  .mk-status a { padding-left:10px }
   .nav .nav-inner { gap:8px }
   .nav .nav-login span { display:none }
   .nav .nav-login { min-width:24px; justify-content:center }

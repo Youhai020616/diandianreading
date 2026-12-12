@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Lang } from "../i18n";
 import { api, type Device, type Session, type Wallet } from "./api";
-import { Problem, Resource, systems, useAction } from "./controls";
-import { accountHref, titles, type AccountPage } from "./routes";
+import { Loading, Problem, systems, useAction } from "./controls";
+import { accountHref, titles, type Section } from "./routes";
 import { signOut } from "./SignIn";
 
 function date(value: string, lang: Lang) {
@@ -30,7 +30,9 @@ function Profile({ lang, session }: { lang: Lang; session: Session }) {
   </>;
 }
 
-function Devices({ lang, session }: { lang: Lang; session: Session }) {
+function Devices({ lang, session, items, refresh }: {
+  lang: Lang; session: Session; items: Device[]; refresh: () => void;
+}) {
   const zh = lang === "zh";
   const [confirm, setConfirm] = useState("");
   const [removed, setRemoved] = useState(false);
@@ -44,32 +46,30 @@ function Devices({ lang, session }: { lang: Lang; session: Session }) {
     <p className="ac-copy">{zh ? "撤销后，该设备需重新登录才能使用点点账号。设备上的本地文件会保留。"
       : "Revoked devices must sign in again. Their local files stay in place."}</p>
     {removed && <p role="status">{zh ? "已撤销该设备的登录。" : "Device signed out."}</p>}
-    <Resource lang={lang} load={api.devices}>{({ items }, refresh) => <>
-      {!items.length && <p>{zh ? "暂无设备记录。" : "No devices found."}</p>}
-      <ul className="ac-list">{items.map(device => <li key={device.id}>
-        <div className="ac-row">
-          <strong>{label(device)}</strong>
-          {device.current ? <span className="ac-tag">{zh ? "当前浏览器" : "This browser"}</span>
-            : confirm !== device.id && <button className="ac-link" name="revoke" data-id={device.id} disabled={busy}
-                onClick={() => { clear(); setRemoved(false); setConfirm(device.id); }}>{zh ? "撤销登录" : "Revoke"}</button>}
+    {!items.length && <p>{zh ? "暂无设备记录。" : "No devices found."}</p>}
+    <ul className="ac-list">{items.map(device => <li key={device.id}>
+      <div className="ac-row">
+        <strong>{label(device)}</strong>
+        {device.current ? <span className="ac-tag">{zh ? "当前浏览器" : "This browser"}</span>
+          : confirm !== device.id && <button className="ac-link" name="revoke" data-id={device.id} disabled={busy}
+              onClick={() => { clear(); setRemoved(false); setConfirm(device.id); }}>{zh ? "撤销登录" : "Revoke"}</button>}
+      </div>
+      <p>{zh ? "登录于 " : "Signed in "} {date(device.createdAt, lang)}</p>
+      <p>{zh ? "到期于 " : "Expires "} {date(device.expiresAt, lang)}</p>
+      {!device.current && confirm === device.id && <>
+        <Problem lang={lang} error={error} />
+        <div className="ac-choice">
+          <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setConfirm("")}>
+            {zh ? "取消" : "Cancel"}
+          </button>
+          <button className="btn btn-sm" name="confirm-revoke" disabled={busy}
+            onClick={() => void run(async () => {
+              await api.revoke(device.id, session.csrf);
+              setConfirm(""); setRemoved(true); refresh();
+            })}>{zh ? "确认撤销" : "Confirm revoke"}</button>
         </div>
-        <p>{zh ? "登录于 " : "Signed in "} {date(device.createdAt, lang)}</p>
-        <p>{zh ? "到期于 " : "Expires "} {date(device.expiresAt, lang)}</p>
-        {!device.current && confirm === device.id && <>
-          <Problem lang={lang} error={error} />
-          <div className="ac-choice">
-            <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setConfirm("")}>
-              {zh ? "取消" : "Cancel"}
-            </button>
-            <button className="btn btn-sm" name="confirm-revoke" disabled={busy}
-              onClick={() => void run(async () => {
-                await api.revoke(device.id, session.csrf);
-                setConfirm(""); setRemoved(true); refresh();
-              })}>{zh ? "确认撤销" : "Confirm revoke"}</button>
-          </div>
-        </>}
-      </li>)}</ul>
-    </>}</Resource>
+      </>}
+    </li>)}</ul>
   </>;
 }
 
@@ -120,56 +120,71 @@ function Ledger({ lang, initial }: { lang: Lang; initial: Wallet }) {
   </>;
 }
 
-const reviewStatuses: Record<string, Record<Lang, string>> = {
-  pending_review: { zh: "待审核", en: "In review" },
-  returned: { zh: "需修改", en: "Changes requested" },
-  withdrawn: { zh: "已撤回", en: "Withdrawn" },
-  published: { zh: "已发布", en: "Published" },
-  approved: { zh: "发布中", en: "Publishing" },
-  publish_failed: { zh: "发布重试中", en: "Retrying publication" },
-  unlisted: { zh: "已下架", en: "Unlisted" },
-  disabled: { zh: "已停用", en: "Disabled" },
-};
+type Panel =
+  | { page: "account" }
+  | { page: "devices"; items: Device[] }
+  | { page: "wallet"; wallet: Wallet }
+  | { page: Section; error: unknown };
 
-function Submissions({ lang }: { lang: Lang }) {
-  const zh = lang === "zh";
-  return <>
-    <p className="ac-copy">{zh ? "在这里查看书房的审核进度和反馈。请在桌面端的创作台修改或提交作品。"
-      : "Track reviews and read feedback here. Edit and submit rooms in the desktop app."}</p>
-    <Resource lang={lang} load={api.submissions}>{({ items }) => <>
-      {!items.length && <p>{zh ? "你还没有投稿。" : "No submissions yet."}</p>}
-      <ul className="ac-list">{items.map(item => <li key={item.id}>
-        <div className="ac-row">
-          <strong><bdi>{item.name}</bdi></strong>
-          <span className="ac-tag">{reviewStatuses[item.status]?.[lang] ?? item.status}</span>
-        </div>
-        <p><bdi>{item.roomId}</bdi> · v{item.version} · {zh ? "第 " + item.revision + " 稿" : "Revision " + item.revision}</p>
-        <p>{date(item.createdAt, lang)}</p>
-        {item.feedback && <blockquote>{zh ? "审核反馈" : "Review notes"}<br /><bdi>{item.feedback}</bdi></blockquote>}
-      </li>)}</ul>
-    </>}</Resource>
-  </>;
-}
+const sections = ["account", "devices", "wallet"] as const;
 
-const sections = ["account", "devices", "wallet", "creator"] as const;
-export function Account({ lang, session, page }: { lang: Lang; session: Session; page: AccountPage }) {
+export function Account({ lang, session, page, navigate }: {
+  lang: Lang; session: Session; page: Section; navigate: (next: Section) => void;
+}) {
   const zh = lang === "zh";
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision(n => n + 1);
+
+  // Keep the previous panel mounted while the new section loads. A newer
+  // click or a history change must always win over a late response.
+  useEffect(() => {
+    if (page === "account") {
+      setPanel({ page });
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load(): Promise<Panel> {
+      if (page === "devices") return { page, items: (await api.devices(signal)).items };
+      return { page: "wallet", wallet: await api.wallet(signal) };
+    }
+    load().then(data => {
+      if (!signal.aborted) setPanel(data);
+    }, error => {
+      if (signal.aborted) return;
+      setPanel({ page, error });
+    });
+    return () => controller.abort();
+  }, [page, revision]);
+
+  const shown: Panel | null = page === "account" ? { page } : panel;
+  const pending = shown?.page !== page;
   return <div className="ac-layout">
     <aside>
       <p className="eyebrow">DIANDIAN READING</p>
       <bdi>{session.user.email}</bdi>
       <nav aria-label={zh ? "账户导航" : "Account navigation"}>
-        {sections.map(key => <a key={key} href={accountHref(key, lang)} aria-current={key === page ? "page" : undefined}>
+        {sections.map(key => <a key={key} href={accountHref(key, lang)} aria-current={key === page ? "page" : undefined}
+          onClick={event => {
+            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            navigate(key);
+          }}>
           {titles[key][lang]}
+          {pending && page === key && <span className="ac-progress" aria-hidden="true" />}
         </a>)}
       </nav>
     </aside>
-    <section className="ac-paper">
-      <h1 className="h3"><span className="ink-accent">{titles[page][lang]}</span></h1>
-      {page === "account" && <Profile lang={lang} session={session} />}
-      {page === "devices" && <Devices lang={lang} session={session} />}
-      {page === "wallet" && <Resource lang={lang} load={api.wallet}>{wallet => <Ledger lang={lang} initial={wallet} />}</Resource>}
-      {page === "creator" && <Submissions lang={lang} />}
+    <section className="ac-paper" aria-busy={pending} aria-live="polite">
+      <h1 className="h3"><span className="ink-accent">{titles[shown?.page ?? page][lang]}</span></h1>
+      <div inert={pending && !!shown}>
+        {!shown ? <Loading lang={lang} />
+          : "error" in shown ? <Problem lang={lang} error={shown.error} retry={refresh} />
+          : shown.page === "account" ? <Profile lang={lang} session={session} />
+          : shown.page === "devices" ? <Devices lang={lang} session={session} items={shown.items} refresh={refresh} />
+          : <Ledger lang={lang} initial={shown.wallet} />}
+      </div>
     </section>
   </div>;
 }

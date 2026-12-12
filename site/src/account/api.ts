@@ -1,5 +1,4 @@
 import type { OfficialBridge } from "@app/types/desktop/official";
-import type { RoomSubmission } from "@app/types/desktop/roomMarket";
 
 export type Session = { user: { id: string; email: string; aiInvited: boolean }; csrf: string };
 export type Providers = { email: boolean; google: boolean };
@@ -92,5 +91,4 @@ export const api = {
     checkedItems({ items: value?.entries });
     return value;
   },
-  submissions: (signal: AbortSignal) => request<{ items: RoomSubmission[] }>("submissions/", { signal }).then(checkedItems<RoomSubmission>),
 };

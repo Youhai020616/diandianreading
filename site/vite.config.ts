@@ -11,13 +11,23 @@ function siteRoutes(mode: "dev" | "preview"): Connect.NextHandleFunction {
   return (req, res, next) => {
     const path = (req.url ?? "").split("?")[0]!;
     const page = accountPage(path);
-    if (page) {
+    const redirect = vercel.redirects.find(rule => rule.source === path);
+    if (page || redirect) {
       for (const group of privateHeaders) {
         for (const { key, value } of group.headers) {
           // The development-only React refresh client needs inline scripts.
           if (mode !== "dev" || key !== "Content-Security-Policy") res.setHeader(key, value);
         }
       }
+    }
+    if (redirect) {
+      const query = new URLSearchParams(req.url?.slice(path.length));
+      const lang = query.get("lang") === "en" ? "?lang=en" : "";
+      res.writeHead(redirect.permanent ? 308 : 307, { Location: redirect.destination + lang });
+      res.end();
+      return;
+    }
+    if (page) {
       req.url = mode === "dev" ? "/account/index.html" : accountPaths[page] + "index.html";
       next();
       return;

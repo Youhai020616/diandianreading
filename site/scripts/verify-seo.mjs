@@ -6,7 +6,8 @@ import { config as middleware } from "../middleware.ts";
 const siteDir = fileURLToPath(new URL("..", import.meta.url));
 const distDir = path.join(siteDir, "dist");
 const siteOrigin = "https://diandianreading.com";
-const privateRoutes = ["/login/", "/authorize/", "/account/", "/account/devices/", "/account/wallet/", "/creator/"];
+const privateRoutes = ["/login/", "/authorize/", "/account/", "/account/devices/", "/account/wallet/"];
+const retiredRoutes = ["/creator", "/creator/", "/creator/index.html"];
 
 const GUIDE_SLUGS = [
   "weread-to-obsidian",
@@ -129,6 +130,8 @@ function main() {
   assert(fs.existsSync(distDir), "dist/ directory does not exist (run pnpm build first)");
   assert(!fs.existsSync(path.join(distDir, "admin")), "Public site must not contain dist/admin");
   assert(!fs.existsSync(path.join(distDir, "admin.md")), "Unexpected admin markdown mirror");
+  assert(!fs.existsSync(path.join(distDir, "creator")), "Retired submissions page must not be generated");
+  assert(!fs.existsSync(path.join(distDir, "creator.md")), "Unexpected submissions markdown mirror");
   for (const name of fs.readdirSync(path.join(distDir, "assets")).filter(name => name.endsWith(".js"))) {
     const client = fs.readFileSync(path.join(distDir, "assets", name), "utf8");
     assert(!/DD_GATEWAY_SECRET|x-dd-gateway|x-dd-client-ip|__Secure-dd-|__Host-dd-/.test(client),
@@ -150,8 +153,10 @@ function main() {
       assert(fs.existsSync(path.join(distDir, asset)), `${route}: missing ${asset}`);
     }
     assert(!fs.existsSync(path.join(distDir, mdPathForRoute(route))), `${route}: unexpected Markdown mirror`);
-    for (const name of ["sitemap.xml", "llms.txt", "llms-full.txt", "rss.xml", "en/rss.xml"]) {
-      const content = fs.readFileSync(path.join(distDir, name), "utf8");
+  }
+  for (const name of ["sitemap.xml", "llms.txt", "llms-full.txt", "rss.xml", "en/rss.xml"]) {
+    const content = fs.readFileSync(path.join(distDir, name), "utf8");
+    for (const route of [...privateRoutes, "/creator"]) {
       assert(!content.includes(siteOrigin + route), `${name} exposes ${route}`);
     }
   }
@@ -169,7 +174,7 @@ function main() {
       assert(html.includes("Supabase Auth") && html.includes("Google") && html.includes("GitHub Issues"),
         `${spec.routePath}: missing public sign-in disclosures or contact`);
     }
-    if (spec.kind === "market") assert(collectInternalPageLinks(html).includes("/creator/"), `${spec.routePath}: missing submissions link`);
+    assert(!/我的投稿|My submissions|href="\/creator(?:[/?#"])/i.test(html), `${spec.routePath}: retired submissions link or label`);
     assert(!html.includes("stats.freepost.io"), `${spec.routePath}: third-party analytics is disabled on the public site`);
     assert(!html.includes("/admin/"), `${spec.routePath}: public HTML includes admin navigation or resources`);
     const canonical = `${siteOrigin}${spec.routePath}`;
@@ -370,6 +375,10 @@ function main() {
   assert(vercel.headers.every(group => group.headers.every(h => h.key && h.value)), "Invalid nested headers in vercel.json");
   assert(str.includes("immutable") && str.includes("text/markdown") && str.includes("application/rss+xml"), "vercel.json missing required headers");
   assert(vercel.rewrites.length === 4, "Only the four market room rewrites are allowed");
+  for (const source of retiredRoutes) {
+    const rule = vercel.redirects?.find(r => r.source === source);
+    assert(rule?.destination === "/account/" && rule.permanent === false, "Missing private redirect to account for " + source);
+  }
   assert(middleware.runtime === "nodejs" && JSON.stringify(middleware.matcher) === JSON.stringify(["/admin/:path*", "/v1/web/:path*"]),
     "The Node.js gateway must cover only admin and web API routes");
   const guard = vercel.headers.find(group => group.source === "/(login|authorize|account|creator|v1/web)(/.*)?");
