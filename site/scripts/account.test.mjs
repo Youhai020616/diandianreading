@@ -44,6 +44,10 @@ test("sign-in preserves only a known destination and a single well-formed author
   for (const query of ["next=creator", "next=https://example.invalid", "next=//example.invalid", "next=__proto__", "next=wallet&next=devices", "redirect=/other", "next=login"]) {
     assert.equal(intentHref(readIntent("login", new URLSearchParams(query)), "zh"), "/account/");
   }
+  const adminIntent = readIntent("login", new URLSearchParams("next=admin"));
+  assert.deepEqual(adminIntent, { page: "admin" });
+  assert.equal(intentHref(adminIntent, "zh"), "/admin/");
+  assert.equal(intentHref(adminIntent, "en", true), "/login/?next=admin&lang=en");
   for (const query of ["", "request=", "request=" + request.slice(1), "request=" + request + "x",
     "request=" + request + "&request=" + request, "request=" + request + "&redirect=https://example.invalid",
     "request=" + request.slice(1) + "%2B"]) {

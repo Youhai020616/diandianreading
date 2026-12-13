@@ -58,6 +58,9 @@ function Screen({ page, intent, lang, session, navigate }: {
   if (intent.page === "authorize") {
     return <Authorize lang={lang} session={session} requestId={intent.request} switchUrl={login} />;
   }
+  if (intent.page === "admin") {
+    return <Redirect lang={lang} href="/admin/" />;
+  }
   return <Account lang={lang} session={session} page={intent.page} navigate={navigate} />;
 }
 

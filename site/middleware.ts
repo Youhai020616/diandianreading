@@ -16,6 +16,7 @@ const issuedCookies = new Map([
   ["/v1/web/google/start", [google]],
   ["/v1/web/verify", [reader]],
   ["/v1/web/logout", [reader]],
+  ["/v1/web/admin/enter", [staff]],
   ["/admin/api/auth/start", [staff]],
   ["/admin/api/auth/logout", [staff]],
 ]);
@@ -79,9 +80,10 @@ function localRedirect(path: string, status: number, target: string) {
   // A sign-in started before the submissions page was retired may still return here.
   if (target === "/creator/") return "/account/";
   if (target === "/login/?error=google&next=creator") return "/login/?error=google";
+  if (target === "/admin/") return target;
   if (/^\/account(?:\/(?:devices|wallet))?\/$/.test(target)
     || /^\/authorize\/\?request=[\w-]{43}$/.test(target)
-    || /^\/login\/\?error=google(?:&next=(?:devices|wallet|authorize&request=[\w-]{43}))?$/.test(target)) return target;
+    || /^\/login\/\?error=google(?:&next=(?:devices|wallet|admin|authorize&request=[\w-]{43}))?$/.test(target)) return target;
 }
 
 function replyHeaders(response: Response, path: string) {

@@ -122,6 +122,10 @@ test("each sign-in endpoint can only issue its own host-scoped cookie", async ()
     assert.equal(res.status, 204);
     assert.deepEqual(res.headers.getSetCookie(), [cookies[index]]);
   }
+  const enter = await middleware(request("/v1/web/admin/enter/", { ...post, cookie, "x-csrf-token": "csrf" }, "POST"));
+  assert.equal(enter.status, 204);
+  assert.deepEqual(enter.headers.getSetCookie(), [cookies[2]]);
+  assert.equal(fetch.mock.calls.at(-1).arguments[1].headers.get("cookie"), reader);
 });
 
 test("reject foreign hosts, cross-origin writes, unrelated paths and inappropriate credentials without contacting the API", async () => {
