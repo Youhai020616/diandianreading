@@ -33,15 +33,10 @@ function siteRoutes(mode: "dev" | "preview"): Connect.NextHandleFunction {
       return;
     }
     // Reserved paths must never reach Vite's default SPA fallback.
-    if (/^\/(?:admin|market\/v1|v1|login|authorize|account|creator)(?:\/|$)/.test(path)) {
+    if (/^\/(?:admin|v1|login|authorize|account|creator)(?:\/|$)/.test(path)) {
       res.writeHead(404, { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" });
       res.end();
       return;
-    }
-    // Room IDs can contain dots. Preview serves the localized prerendered page.
-    const market = path.match(/^(\/(?:en\/)?market)(?:\/[^/]+)?\/?$/);
-    if (market) {
-      req.url = mode === "dev" ? "/index.html" : market[1] + "/index.html";
     }
     next();
   };

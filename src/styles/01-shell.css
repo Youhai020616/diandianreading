@@ -282,6 +282,7 @@
 }
 
 .surf-rail-account .surf-account-avatar {
+  position: relative;
   display: grid;
   place-items: center;
   flex: none;
@@ -290,6 +291,25 @@
   border-radius: 50%;
   background: var(--surface-tint);
   color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.surf-rail-account .surf-account-avatar.is-online {
+  background: linear-gradient(135deg, #3b76f6, #2340b0);
+  color: #ffffff;
+}
+
+.surf-rail-account .surf-account-avatar.is-online::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #16a34a;
+  box-shadow: 0 0 0 1.5px var(--surface);
 }
 
 .surf-rail-account > span:nth-child(2) {

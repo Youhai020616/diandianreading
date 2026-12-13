@@ -39,7 +39,7 @@ function RailAccount() {
       title="点点账号与书豆"
       onClick={() => window.dispatchEvent(new Event("diandian:login"))}
     >
-      <span className="surf-account-avatar" aria-hidden="true">
+      <span className={label ? "surf-account-avatar is-online" : "surf-account-avatar"} aria-hidden="true">
         {label ? label[0]?.toUpperCase() : <IconBookOpen size={14} />}
       </span>
       <span>{label ?? "登录点点"}</span>

@@ -311,4 +311,21 @@ describe("desktop browser sign-in", () => {
     await expect(invoke("browser", false)).rejects.toThrow(/^无法打开默认浏览器，请重试或使用邮箱验证码$/);
     expect(await invoke("current")).toBeNull();
   });
+
+  it("discovers configured web login providers and opens only canonical web account routes", async () => {
+    mocks.packaged = true;
+    vi.stubEnv("DIANDIAN_CLOUD_ORIGIN", "https://api.diandianreading.com");
+    fetchCloud.mockResolvedValueOnce(Response.json({ google: true, email: false }));
+    expect(await invoke("providers")).toEqual({ browser: true, email: false });
+    expect(fetchCloud.mock.calls.at(-1)![0].href).toBe("https://diandianreading.com/v1/web/providers/");
+
+    fetchCloud.mockRejectedValueOnce(new Error("offline"));
+    expect(await invoke("providers")).toEqual({ browser: true, email: false });
+
+    await invoke("open-web", "devices");
+    expect(mocks.open).toHaveBeenLastCalledWith("https://diandianreading.com/account/devices/");
+
+    await invoke("open-web", "https://evil.example" as unknown as "account");
+    expect(mocks.open).toHaveBeenLastCalledWith("https://diandianreading.com/account/");
+  });
 });

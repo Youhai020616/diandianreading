@@ -2,8 +2,15 @@ import { app, safeStorage, shell, type BrowserWindow } from "electron";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ipc, state } from "../appState";
-import type { CloudAccount } from "../../src/types/desktop/account";
+import type { AccountProviders, AccountWebSection, CloudAccount } from "../../src/types/desktop/account";
 import { browserLogin, CLOUD_API } from "./browserLogin";
+
+const WEB_ORIGIN = "https://diandianreading.com";
+const WEB_SECTION_PATHS: Record<AccountWebSection, string> = {
+  account: "/account/",
+  devices: "/account/devices/",
+  wallet: "/account/wallet/",
+};
 
 type Session = { origin: string; token: string; user: CloudAccount };
 let session: Session | null | undefined;
@@ -75,7 +82,7 @@ function request(path: string, init: RequestInit = {}, auth?: string) {
   if (url.origin !== cloudOrigin() || !url.pathname.startsWith("/v1/")) throw new Error("云端请求地址无效");
   const headers = new Headers(init.headers);
   if (auth) headers.set("Authorization", "Bearer " + auth);
-  const timeout = AbortSignal.timeout(path === "/v1/submissions" ? 90000 : 15000);
+  const timeout = AbortSignal.timeout(15000);
   return fetch(url, {
     ...init,
     headers,
@@ -198,7 +205,46 @@ function address(email: string) {
     throw new Error("请填写有效邮箱");
   return email.trim().toLowerCase();
 }
+function webOriginForCloud(origin: string): string | null {
+  if (origin === CLOUD_API) return WEB_ORIGIN;
+  const url = new URL(origin);
+  if (!app.isPackaged && url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)) {
+    return origin;
+  }
+  return null;
+}
+async function discoverProviders(): Promise<AccountProviders> {
+  const origin = cloudOrigin();
+  const webOrigin = webOriginForCloud(origin);
+  const fallback: AccountProviders = origin === CLOUD_API ? { browser: true, email: false } : { browser: !!webOrigin, email: true };
+  if (!webOrigin) return fallback;
+  try {
+    const res = await fetch(new URL("/v1/web/providers/", webOrigin), {
+      headers: { Accept: "application/json" },
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return fallback;
+    const data = (await res.json()) as { google?: unknown; email?: unknown };
+    if (typeof data?.google !== "boolean" || typeof data?.email !== "boolean") return fallback;
+    return { browser: data.google || data.email, email: data.email };
+  } catch {
+    return fallback;
+  }
+}
 export function registerAccountIpc() {
+  ipc.handle("account:providers", async (win) => {
+    mainOnly(win);
+    return discoverProviders();
+  });
+  ipc.handle("account:open-web", async (win, section: AccountWebSection = "account") => {
+    mainOnly(win);
+    const webOrigin = webOriginForCloud(cloudOrigin());
+    if (!webOrigin) throw new Error("当前云服务暂不支持网页个人中心");
+    const target = Object.hasOwn(WEB_SECTION_PATHS, section) ? WEB_SECTION_PATHS[section] : WEB_SECTION_PATHS.account;
+    await shell.openExternal(new URL(target, webOrigin).href);
+  });
   ipc.handle("account:current", async (win) => {
     mainOnly(win);
     const s = restore();

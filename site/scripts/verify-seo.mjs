@@ -30,8 +30,6 @@ const TOOL_SLUGS = ["kindle-to-obsidian", "weread-to-obsidian-formatter", "ai-to
 const EXPECTED_ROUTES = [
   { routePath: "/", lang: "zh-CN", kind: "home" },
   { routePath: "/en/", lang: "en", kind: "home" },
-  { routePath: "/market/", lang: "zh-CN", kind: "market" },
-  { routePath: "/en/market/", lang: "en", kind: "market" },
   { routePath: "/download/", lang: "zh-CN", kind: "download" },
   { routePath: "/en/download/", lang: "en", kind: "download" },
   { routePath: "/guides/", lang: "zh-CN", kind: "guides-index" },
@@ -374,7 +372,7 @@ function main() {
   assert(vercel.trailingSlash === true, "site/vercel.json must set trailingSlash: true");
   assert(vercel.headers.every(group => group.headers.every(h => h.key && h.value)), "Invalid nested headers in vercel.json");
   assert(str.includes("immutable") && str.includes("text/markdown") && str.includes("application/rss+xml"), "vercel.json missing required headers");
-  assert(vercel.rewrites.length === 4, "Only the four market room rewrites are allowed");
+  assert(!vercel.rewrites?.length, "Unexpected rewrites in vercel.json");
   for (const source of retiredRoutes) {
     const rule = vercel.redirects?.find(r => r.source === source);
     assert(rule?.destination === "/account/" && rule.permanent === false, "Missing private redirect to account for " + source);
@@ -389,11 +387,6 @@ function main() {
     headers["X-Robots-Tag"]?.includes("noindex"), "Missing private cache, referrer or robots policy");
   for (const directive of ["frame-ancestors 'none'", "script-src 'self'", "connect-src 'self'", "base-uri 'none'"]) {
     assert(headers["Content-Security-Policy"]?.includes(directive), "Missing private CSP directive " + directive);
-  }
-  for (const base of ["/market", "/en/market"]) {
-    for (const source of [`${base}/:roomId`, `${base}/:roomId/`]) {
-      assert(vercel.rewrites.some(r => r.source === source && r.destination === `${base}/index.html`), "Missing route rewrite for " + source);
-    }
   }
 
   if (errors.length > 0) {

@@ -67,8 +67,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm dist:${{ matrix.platform }}
-        env:
-          DIANDIAN_MARKET_PUBLIC_KEY: ${{ vars.DIANDIAN_MARKET_PUBLIC_KEY }}
       - name: Mount and launch the Mac app
         if: runner.os == 'macOS'
         run: |

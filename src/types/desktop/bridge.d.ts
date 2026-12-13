@@ -68,7 +68,6 @@ export interface DesktopBridgeApi {
     onQuickAction(callback: (payload: AppQuickActionEvent) => void): () => void;
     onMenuAction(callback: (payload: AppMenuActionEvent) => void): () => void;
   };
-  roomMarket: import("./roomMarket").RoomMarketBridge;
   settings: {
     getModel(): Promise<PublicModelSettings>;
     listModels(): Promise<AvailableModelsResult>;

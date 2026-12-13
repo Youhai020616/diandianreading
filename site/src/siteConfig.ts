@@ -18,6 +18,20 @@ export const OG_IMAGE_EN = `${SITE_ORIGIN}/og-en.png`;
 
 const mirrorBase = import.meta.env.VITE_CN_DOWNLOAD_BASE_URL?.trim().replace(/\/+$/, "");
 
+function parseHttpsUrl(raw?: string): string | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Optional external HTTPS store link where users can purchase 32-char bean redemption codes. */
+export const REDEEM_STORE_URL = parseHttpsUrl(import.meta.env.VITE_REDEEM_STORE_URL);
+
 const packages = [
   { platform: "macOS", cpu: "arm64", arch: "Apple Silicon", format: "DMG", file: "mac-arm64.dmg" },
   { platform: "macOS", cpu: "x64", arch: "Intel", format: "DMG", file: "mac-x64.dmg" },
