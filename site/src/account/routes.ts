@@ -39,7 +39,8 @@ export function accountSection(path: string): Section | undefined {
 
 export type Intent =
   | { page: Section }
-  | { page: "authorize"; request: string };
+  | { page: "authorize"; request: string }
+  | { page: "admin" };
 
 export function googleSignInFailed(page: AccountPage, query: URLSearchParams) {
   const errors = query.getAll("error");
@@ -48,6 +49,9 @@ export function googleSignInFailed(page: AccountPage, query: URLSearchParams) {
 
 export function readIntent(page: AccountPage, query: URLSearchParams): Intent | null {
   const next = query.getAll("next");
+  if (page === "login" && next.length === 1 && next[0] === "admin") {
+    return { page: "admin" };
+  }
   const target = page !== "login" ? page
     : accountPages.find(key => key !== "login" && next.length === 1 && key === next[0]);
   if (target === "authorize") {
@@ -63,6 +67,10 @@ export function readIntent(page: AccountPage, query: URLSearchParams): Intent | 
 }
 
 export function intentHref(intent: Intent, lang?: Lang, login = false) {
+  if (intent.page === "admin") {
+    if (!login) return "/admin/";
+    return lang === "en" ? "/login/?next=admin&lang=en" : "/login/?next=admin";
+  }
   const query = new URLSearchParams();
   if (login && intent.page !== "account") query.set("next", intent.page);
   if (intent.page === "authorize") query.set("request", intent.request);
