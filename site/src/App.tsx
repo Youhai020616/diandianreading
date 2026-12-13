@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PullCordLamp } from "@app/components/ui/pull-cord-lamp";
+import { NavAccount } from "./account/NavAccount";
 import { accountHref } from "./account/routes";
 import {
   COPY,
@@ -23,7 +24,6 @@ import { ComparePage } from "./pages/ComparePage";
 import { GuideDetailPage } from "./pages/GuideDetailPage";
 import { GuideIndexPage } from "./pages/GuideIndexPage";
 import { ToolDetailPage } from "./pages/ToolDetailPage";
-import { MarketPage } from "./pages/MarketPage";
 import { ToolsIndexPage } from "./pages/ToolsIndexPage";
 import { AboutPage, ChangelogPage, DownloadPage, PrivacyPage, ResearchPage, SecurityPage } from "./pages/TrustPages";
 import { routePath, routeWithLang, type SiteRoute } from "./routes";
@@ -158,9 +158,6 @@ function Nav({
         </a>
         <nav className="nav-links" aria-label={lang === "zh" ? "主导航" : "Primary navigation"}>
           <a href={featuresHref}>{copy.features}</a>
-          <a className="market-nav" href={routePath({ kind: "market", lang })} aria-current={route.kind === "market" ? "page" : undefined}>
-            {lang === "zh" ? "书房商店" : "Rooms"}
-          </a>
           <a href={guidesPath} aria-current={isGuides ? "page" : undefined}>
             {copy.guides}
           </a>
@@ -186,12 +183,7 @@ function Nav({
           </button>
         )}
         <LangSwitch route={route} label={copy.langLabel} />
-        <a className="nav-login" href={accountHref("login", lang)} rel="nofollow" aria-label={lang === "zh" ? "登录或进入个人中心" : "Sign in or open my account"}>
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-            <circle cx="12" cy="8" r="4" /><path d="M4 21v-1a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7v1" />
-          </svg>
-          <span>{lang === "zh" ? "登录" : "Sign in"}</span>
-        </a>
+        <NavAccount lang={lang} />
         <a className="btn btn-sm" href={downloadHref}>
           {copy.download}
         </a>
@@ -588,7 +580,6 @@ function Footer({ copy, lang }: { copy: SiteCopy["footer"]; lang: Lang }) {
           <div className="footer-col">
             <p className="footer-col-title">{lang === "zh" ? "产品" : "Product"}</p>
             <a href={downloadHref}>{lang === "zh" ? "下载桌面版" : "Download"}</a>
-            <a href={routePath({ kind: "market", lang })}>{lang === "zh" ? "书房商店" : "Room market"}</a>
             <a href={accountHref("account", lang)} rel="nofollow">{lang === "zh" ? "个人中心" : "My account"}</a>
             <a href={changelogHref}>{lang === "zh" ? "更新日志" : "Changelog"}</a>
             <a href={securityHref}>{lang === "zh" ? "安全架构" : "Security"}</a>
@@ -621,14 +612,7 @@ function Footer({ copy, lang }: { copy: SiteCopy["footer"]; lang: Lang }) {
   );
 }
 
-export function App({ route: requested }: { route: SiteRoute }) {
-  // Every room detail reuses the locale's prerendered market shell. Hydrate that exact
-  // shell first, then activate the deep link, including its language-switch targets.
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
-  const route = !hydrated && requested.kind === "market" && requested.roomId
-    ? { ...requested, roomId: undefined }
-    : requested;
+export function App({ route }: { route: SiteRoute }) {
   const { theme, choose } = useTheme();
   const night = theme === "night";
   const lang = route.lang;
@@ -661,7 +645,6 @@ export function App({ route: requested }: { route: SiteRoute }) {
         {route.kind === "guide-detail" && <GuideDetailPage lang={lang} slug={route.slug} />}
         {route.kind === "compare" && <ComparePage lang={lang} />}
         {route.kind === "compare-detail" && <CompareDetailPage lang={lang} slug={route.slug} />}
-        {route.kind === "market" && <MarketPage lang={lang} roomId={route.roomId} />}
         {route.kind === "tools-index" && <ToolsIndexPage lang={lang} />}
         {route.kind === "tool-detail" && <ToolDetailPage lang={lang} slug={route.slug} />}
         {route.kind === "research" && <ResearchPage lang={lang} />}

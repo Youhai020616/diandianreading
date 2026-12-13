@@ -147,6 +147,7 @@ test("the web client isolates the session, disables caching and redirects, and s
   await api.devices(signal);
   await api.revoke("sample", "fake");
   await api.wallet(signal, "next&entry=1");
+  await api.redeem("a".repeat(32), "fake", "idem-1");
   await api.logout("fake");
   await api.providers(signal);
   const returnTo = intentHref(readIntent("login", new URLSearchParams({ next: "authorize", request, lang: "en" })));
@@ -154,7 +155,7 @@ test("the web client isolates the session, disables caching and redirects, and s
   assert.deepEqual(calls.map(call => call.path), [
     "/v1/web/code/", "/v1/web/verify/", "/v1/web/authorize/?request=" + request, "/v1/web/authorize/",
     "/v1/web/devices/", "/v1/web/devices/revoke/", "/v1/web/wallet/?cursor=next%26entry%3D1",
-    "/v1/web/logout/", "/v1/web/providers/", "/v1/web/google/start/",
+    "/v1/web/wallet/redeem/", "/v1/web/logout/", "/v1/web/providers/", "/v1/web/google/start/",
   ]);
   for (const call of calls) {
     assert.equal(call.mode, "same-origin");
@@ -169,6 +170,8 @@ test("the web client isolates the session, disables caching and redirects, and s
     }
   }
   assert.deepEqual(JSON.parse(calls[3].body), { requestId: request, decision: "deny" });
+  assert.deepEqual(JSON.parse(calls[7].body), { code: "a".repeat(32) });
+  assert.equal(calls[7].headers["Idempotency-Key"], "idem-1");
   assert.equal(calls.at(-2).method, "GET");
   assert.equal(calls.at(-1).method, "POST");
   assert.deepEqual(JSON.parse(calls.at(-1).body), { returnTo: "/authorize/?request=" + request });

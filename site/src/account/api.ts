@@ -21,8 +21,11 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: { body?: unknown; csrf?: string; signal?: AbortSignal } = {}): Promise<T> {
-  const { body, csrf, signal } = options;
+async function request<T>(
+  path: string,
+  options: { body?: unknown; csrf?: string; idempotencyKey?: string; signal?: AbortSignal } = {},
+): Promise<T> {
+  const { body, csrf, idempotencyKey, signal } = options;
   const timeout = AbortSignal.timeout(15000);
   const response = await fetch("/v1/web/" + path, {
     credentials: "same-origin",
@@ -36,6 +39,7 @@ async function request<T>(path: string, options: { body?: unknown; csrf?: string
       Accept: "application/json",
       ...(body !== undefined && { "Content-Type": "application/json" }),
       ...(csrf && { "x-csrf-token": csrf }),
+      ...(idempotencyKey && { "Idempotency-Key": idempotencyKey }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -91,4 +95,6 @@ export const api = {
     checkedItems({ items: value?.entries });
     return value;
   },
+  redeem: (code: string, csrf: string, idempotencyKey: string) =>
+    request("wallet/redeem/", { body: { code }, csrf, idempotencyKey }),
 };

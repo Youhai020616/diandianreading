@@ -1,4 +1,3 @@
-import { RoomStoreButton } from "../roomMarket/RoomStoreButton";
 import React, { useEffect, useState } from "react";
 import {
   loadSavedStudyRoomThemeId,
@@ -20,7 +19,6 @@ const ILLUSTRATED_PREVIEW_LIGHTS: ReadonlyArray<{ id: PreviewLightKey; label: st
 ];
 
 interface StudyThemesSectionProps {
-  onMarketOpen?: (open: boolean) => void;
   onPreviewStudyDesktop?: () => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
 }
@@ -31,7 +29,6 @@ interface StudyThemesSectionProps {
  * and instant switching without overwriting either design.
  */
 export const StudyThemesSection: React.FC<StudyThemesSectionProps> = ({
-  onMarketOpen,
   onPreviewStudyDesktop,
   onNotify,
 }) => {
@@ -52,14 +49,13 @@ export const StudyThemesSection: React.FC<StudyThemesSectionProps> = ({
         <div className="study-theme-header-copy">
           <div className="study-theme-kicker">
             <IconSparkles size={13} />
-            <span>点点书房 · 内置主题（{STUDY_ROOM_THEMES.length} 套）</span>
+            <span>点点书房 · 主题风格库（已收录 {STUDY_ROOM_THEMES.length} 套）</span>
           </div>
           <h3 className="study-theme-heading">收藏并随时切换你的沉浸式书房</h3>
           <p className="study-theme-desc">
-            收起全部窗口即可回到点点书房。在书房商店发现社区作品，或前往「我的书房」管理已下载主题。
+            收起全部窗口即可回到点点书房。所有已定稿的主题都会完整保留在这里，一键无损切换、互不覆盖。
           </p>
         </div>
-        <RoomStoreButton onOpen={onMarketOpen} onEnter={onPreviewStudyDesktop} />
         {onPreviewStudyDesktop && (
           <button
             type="button"

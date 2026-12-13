@@ -3,8 +3,16 @@ export interface CloudAccount {
   email: string;
   aiInvited: boolean;
 }
+export interface AccountProviders {
+  browser: boolean;
+  email: boolean;
+}
+export type AccountWebSection = "account" | "devices" | "wallet";
+
 export interface AccountBridge {
   current(): Promise<CloudAccount | null>;
+  providers(): Promise<AccountProviders>;
+  openWeb(section?: AccountWebSection): Promise<void>;
   canRemember(): Promise<boolean>;
   browser(remember: boolean): Promise<{ user: CloudAccount; saved: boolean }>;
   cancelBrowser(): Promise<void>;

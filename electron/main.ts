@@ -49,7 +49,6 @@ import { registerObsidianIpc } from "./ipc/obsidianIpc";
 import { registerRouterIpc } from "./ipc/routerIpc";
 import { registerPetIpc } from "./ipc/petIpc";
 import { registerMusicIpc } from "./ipc/musicIpc";
-import { registerRoomMarketIpc } from "./roomMarket/ipc";
 import { registerFlashIpc } from "./ipc/flashIpc";
 import { registerTvIpc } from "./ipc/tvIpc";
 import { registerOfficialIpc } from "./cloud/official";
@@ -93,7 +92,6 @@ function wireIpcHandlers(): void {
   registerRouterIpc();
   registerPetIpc();
   registerMusicIpc();
-  registerRoomMarketIpc();
   registerFlashIpc();
   registerTvIpc();
   registerCompanionIpc();

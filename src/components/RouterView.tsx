@@ -51,7 +51,6 @@ export const RouterView: React.FC<RouterViewProps> = ({
   const [healthyDomains, setHealthyDomains] = useState<ZlibDomainHealth[]>([]);
   const [domainInput, setDomainInput] = useState("");
   const [doctorError, setDoctorError] = useState<string | null>(null);
-  const [roomMarketOpen, setRoomMarketOpen] = useState(false);
   const [kindleModalOpen, setKindleModalOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState<"zlib" | "weread" | "kindle" | null>(null);
 
@@ -62,12 +61,12 @@ export const RouterView: React.FC<RouterViewProps> = ({
   }, [initialSection]);
 
   useEffect(() => {
-    const anyModal = kindleModalOpen || roomMarketOpen;
+    const anyModal = kindleModalOpen;
     onModalToggle(anyModal);
     return () => {
       if (anyModal) onModalToggle(false);
     };
-  }, [kindleModalOpen, roomMarketOpen, onModalToggle]);
+  }, [kindleModalOpen, onModalToggle]);
 
   const refreshConnections = useCallback(async () => {
     setLoadingConn(true);
@@ -269,7 +268,6 @@ export const RouterView: React.FC<RouterViewProps> = ({
 
         {section === "themes" && (
           <StudyThemesSection
-            onMarketOpen={setRoomMarketOpen}
             onPreviewStudyDesktop={onPreviewStudyDesktop}
             onNotify={onNotify}
           />

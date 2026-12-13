@@ -111,7 +111,7 @@ export function WalletPanel() {
       >
         <input
           aria-label="书豆兑换码"
-          placeholder="输入内测兑换码"
+          placeholder="输入 32 位书豆兑换码"
           value={code}
           autoComplete="off"
           maxLength={40}

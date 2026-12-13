@@ -83,8 +83,8 @@ export interface DownloadPageCopy {
 }
 
 const optionalServices = {
-  zh: `点点账号、书房商店和官方托管 AI 的客户端代码尚在开发中。v${VERSION} 不含这些入口，服务尚未正式上线。`,
-  en: `The client integrations for optional accounts, the study room store, and hosted AI are in development. These services have yet to launch publicly and are unavailable in v${VERSION}.`,
+  zh: `点点账号和官方托管 AI 的客户端代码尚在开发中。v${VERSION} 不含这些入口，官方托管 AI 需内测资格。`,
+  en: `The client integrations for optional accounts and hosted AI are in development. Hosted AI requires an invitation and is unavailable in v${VERSION}.`,
 };
 
 export const AI_INFO_COPY: Record<Lang, AiInfoCopy> = {
@@ -331,7 +331,7 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
       },
       {
         q: "开发中的可选服务会收到什么？",
-        a: "邮箱登录时，Supabase Auth 会验证你的邮箱和验证码。使用 Google 登录时，Google 与 Supabase Auth 处理授权，点点使用已验证的邮箱和 Google 账号标识关联你的读者账号。浏览和下载书房无需登录。登录并确认投稿后，客户端会上传作品图片、署名、来源和许可声明。官方 AI 需内测资格。平台会收到所选模型、书豆上限等信息。发给平台和模型服务的提问仅含本轮确认发送的文字，不会自动附加书库、旧对话或个人模型密钥。",
+        a: "邮箱登录时，Supabase Auth 会验证你的邮箱和验证码。使用 Google 登录时，Google 与 Supabase Auth 处理授权，点点使用已验证的邮箱和 Google 账号标识关联你的读者账号。官方 AI 需内测资格。平台会收到所选模型、书豆上限等信息。发给平台和模型服务的提问仅含本轮确认发送的文字，不会自动附加书库、旧对话或个人模型密钥。",
       },
       {
         q: "为什么内嵌网页（如微信读书、小红书）拿不到我的大模型 API Key？",
@@ -424,7 +424,7 @@ export const SECURITY_COPY: Record<Lang, SecurityPageCopy> = {
       },
       {
         q: "What would the optional services in development receive?",
-        a: "Supabase Auth verifies email codes. For Google sign-in, Google and Supabase Auth handle authorization. Diandian uses your verified email and Google account ID to link your reader account. You can browse and download rooms without signing in. Confirming a submission while signed in uploads your images, author credit, source, and license. Hosted AI requires an invitation. The platform receives your model choice and spending limit for each turn. The prompt sent to the platform and model provider contains only the text you confirm for that turn. The client does not automatically attach your library, past chats, or personal model key.",
+        a: "Supabase Auth verifies email codes. For Google sign-in, Google and Supabase Auth handle authorization. Diandian uses your verified email and Google account ID to link your reader account. Hosted AI requires an invitation. The platform receives your model choice and spending limit for each turn. The prompt sent to the platform and model provider contains only the text you confirm for that turn. The client does not automatically attach your library, past chats, or personal model key.",
       },
       {
         q: "Can embedded web pages read my API keys?",

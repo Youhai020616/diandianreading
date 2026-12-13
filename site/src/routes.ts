@@ -5,7 +5,6 @@ import { SITE_ORIGIN } from "./siteConfig";
 import { TOOL_SLUGS, type ToolSlug } from "./toolsData";
 
 export type SiteRoute =
-  | { kind: "market"; lang: Lang; roomId?: string }
   | { kind: "home"; lang: Lang }
   | { kind: "guides-index"; lang: Lang }
   | { kind: "guide-detail"; lang: Lang; slug: GuideSlug }
@@ -28,8 +27,6 @@ const TOOL_SLUG_SET = new Set<string>(TOOL_SLUGS);
 export function routePath(route: SiteRoute): string {
   const prefix = route.lang === "en" ? "/en" : "";
   switch (route.kind) {
-    case "market":
-      return `${prefix}/market/${route.roomId ? `${encodeURIComponent(route.roomId)}/` : ""}`;
     case "home":
       return prefix ? `${prefix}/` : "/";
     case "guides-index":
@@ -93,9 +90,6 @@ export function parseRoute(pathname: string): SiteRoute | null {
   }
 
   if (rest.length === 0) return { kind: "home", lang };
-  if (rest[0] === "market" && rest.length <= 2) {
-    return { kind: "market", lang, roomId: rest[1] };
-  }
   if (rest.length === 1) {
     if (rest[0] === "guides") return { kind: "guides-index", lang };
     if (rest[0] === "compare") return { kind: "compare", lang };
@@ -127,8 +121,6 @@ export function parseRoute(pathname: string): SiteRoute | null {
 export const ALL_ROUTES: readonly SiteRoute[] = [
   { kind: "home", lang: "zh" },
   { kind: "home", lang: "en" },
-  { kind: "market", lang: "zh" },
-  { kind: "market", lang: "en" },
   { kind: "download", lang: "zh" },
   { kind: "download", lang: "en" },
   { kind: "guides-index", lang: "zh" },

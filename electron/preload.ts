@@ -9,6 +9,8 @@ import type {
 const desktopApi = {
   account: {
     current: () => ipcRenderer.invoke("account:current"),
+    providers: () => ipcRenderer.invoke("account:providers"),
+    openWeb: (section) => ipcRenderer.invoke("account:open-web", section),
     canRemember: () => ipcRenderer.invoke("account:can-remember"),
     browser: (remember) => ipcRenderer.invoke("account:browser", remember),
     cancelBrowser: () => ipcRenderer.invoke("account:cancel-browser"),
@@ -70,25 +72,6 @@ const desktopApi = {
         ipcRenderer.removeListener("app:menu-action", listener);
       };
     },
-  },
-  roomMarket: {
-    catalog: () => ipcRenderer.invoke("rooms:catalog"),
-    onDisabled: callback => {
-      const listener = (_event: Electron.IpcRendererEvent, disabled: import("../src/types/desktop/roomMarket").DisabledRoom[]) => callback(disabled);
-      ipcRenderer.on("rooms:disabled", listener);
-      return () => ipcRenderer.removeListener("rooms:disabled", listener);
-    },
-    preview: (id, light) => ipcRenderer.invoke("rooms:preview", id, light),
-    downloads: () => ipcRenderer.invoke("rooms:downloads"),
-    install: (id, version) => ipcRenderer.invoke("rooms:install", id, version),
-    cancel: id => ipcRenderer.invoke("rooms:cancel", id),
-    load: id => ipcRenderer.invoke("rooms:load", id),
-    rollback: id => ipcRenderer.invoke("rooms:rollback", id),
-    remove: id => ipcRenderer.invoke("rooms:remove", id),
-    submit: input => ipcRenderer.invoke("rooms:submit", input),
-    submissions: () => ipcRenderer.invoke("rooms:submissions"),
-    withdraw: (account, id) => ipcRenderer.invoke("rooms:withdraw", account, id),
-    unlist: (account, id) => ipcRenderer.invoke("rooms:unlist", account, id),
   },
   settings: {
     getModel: () => ipcRenderer.invoke("settings:get-model"),

@@ -396,20 +396,6 @@ export function buildPageSeo(route: SiteRoute): PageSeo {
       };
     }
 
-    case "market": {
-      const title = lang === "zh" ? "书房商店 · 探索点点读书社区书房" : "Room market · Discover diandianreading workspaces";
-      const description = lang === "zh"
-        ? "浏览社区作者创作的免费书房，查看白昼、落日与夜读效果。复制作品 ID，在点点读书桌面端找到、试住并离线使用喜欢的书房。"
-        : "Explore free reading rooms designed by the community, preview each light setting and use a room ID to install a room on your desktop.";
-      return {
-        ...base, title, description, keywords: lang === "zh" ? ["书房商店", "点点读书"] : ["Room market", "diandianreading"],
-        ogType: "website",
-        jsonLd: { "@context": "https://schema.org", "@graph": [
-          buildOrganizationSchema(), buildWebsiteSchema(lang),
-          { "@type": "CollectionPage", url: canonicalUrl, name: title, description, inLanguage: htmlLang },
-        ] },
-      };
-    }
     case "tools-index": {
       const copy = TOOLS_INDEX_COPY[lang];
       const tools = TOOLS_BY_LANG[lang];
@@ -809,7 +795,6 @@ function priorityForRoute(route: SiteRoute): string {
     case "compare-detail":
     case "tool-detail":
       return "0.85";
-    case "market":
     case "guides-index":
     case "tools-index":
     case "security":

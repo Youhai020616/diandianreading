@@ -143,19 +143,6 @@ export function renderRouteMarkdown(route: SiteRoute): string {
       ].join("\n");
     }
 
-    case "market": {
-      const zh = lang === "zh";
-      return [
-        ...headerMeta(zh ? "点点读书 · 书房商店" : "diandianreading · Room market", route),
-        zh ? "按书房名称或作品 ID 在公开商店中查找已发布的书房，查看作者、版本与四态预览。"
-           : "Search published reading rooms by name or room ID and preview all four lighting settings.",
-        "",
-        zh ? "复制作品 ID，在点点读书桌面端打开「去发现」，粘贴后下载并试住，确认启用后可离线使用。"
-           : "Copy the room ID and paste it into Discover in the desktop app. Try it before applying it, then use the room offline.",
-        "",
-        `[${zh ? "下载点点读书" : "Download the app"}](${routeUrl({ kind: "download", lang })})`,
-      ].join("\n");
-    }
     case "tools-index": {
       const copy = TOOLS_INDEX_COPY[lang];
       const tools = TOOLS_BY_LANG[lang];

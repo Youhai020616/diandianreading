@@ -2,13 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import type { Lang } from "../i18n";
 import { api, ApiError, type Providers, type Session } from "./api";
 import { Problem, Resource, systems, useAction } from "./controls";
+import { avatarInitial, broadcastSessionChange, displayHandle, getSessionChannel } from "./format";
+import { GoogleIcon, LaptopIcon, ShieldIcon } from "./icons";
 import { desktopCallback, googleAuthorization, intentHref, titles, type Intent } from "./routes";
 
-export const sessionChannel = "BroadcastChannel" in window ? new BroadcastChannel("diandian-web-session") : null;
+export const sessionChannel = getSessionChannel();
 
 function changeSession(href: string) {
   // Never persist a session, OTP or redirect in browser storage.
-  sessionChannel?.postMessage("changed");
+  broadcastSessionChange();
   location.replace(href);
 }
 
@@ -37,26 +39,33 @@ function rememberGoogleLang(lang: Lang) {
   }
 }
 
-function GoogleIcon() {
-  return <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-    <path fill="#4285F4" d="M21.8 12.23c0-.72-.06-1.41-.18-2.08H12v3.94h5.5a4.7 4.7 0 0 1-2.04 3.08v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.5z" />
-    <path fill="#34A853" d="M12 22c2.76 0 5.07-.91 6.76-2.47l-3.3-2.56c-.91.61-2.08.97-3.46.97-2.66 0-4.92-1.8-5.73-4.22H2.86v2.64A10.22 10.22 0 0 0 12 22z" />
-    <path fill="#FBBC05" d="M6.27 13.72a6.14 6.14 0 0 1 0-3.44V7.64H2.86a10.22 10.22 0 0 0 0 8.72l3.41-2.64z" />
-    <path fill="#EA4335" d="M12 6.06c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.06 2.99 14.76 2 12 2a10.22 10.22 0 0 0-9.14 5.64l3.41 2.64c.81-2.42 3.07-4.22 5.73-4.22z" />
-  </svg>;
-}
-
-function signInCopy(intent: Intent, lang: Lang, sent: boolean) {
+function signInSubtitle(intent: Intent, lang: Lang, sent: boolean, googleOnly: boolean) {
   const zh = lang === "zh";
-  if (sent) return zh ? "验证码已发送，请尽快输入。请勿与他人分享。" : "We sent you a code. Enter it below and keep it private.";
-  if (intent.page === "authorize") return zh ? "登录后，请核对账号和设备，再决定是否允许桌面端登录。"
-    : "After signing in, review the account and device before authorizing desktop access.";
-  const sections = { account: "account", devices: "devices", wallet: "wallet" };
-  return zh ? "登录后将前往" + titles[intent.page].zh + "。" : "Sign in to view your " + sections[intent.page] + ".";
+  if (sent) {
+    return zh
+      ? "验证码已发至你的邮箱，5 分钟内有效。"
+      : "Enter the 6-digit code sent to your inbox.";
+  }
+  if (intent.page === "authorize") {
+    return zh
+      ? "完成后将确认设备信息，并返回桌面端。"
+      : "You’ll confirm your desktop device right after signing in.";
+  }
+  if (googleOnly) {
+    return zh
+      ? "使用 Google 账号继续，首次登录自动创建账号。"
+      : "Continue with Google. First sign-in creates your account automatically.";
+  }
+  return zh
+    ? "首次登录将自动为你创建点点读书账号。"
+    : "Your account is created automatically on first sign-in.";
 }
 
 export function SignIn({ lang, intent, providers, googleError }: {
-  lang: Lang; intent: Intent; providers: Providers; googleError: boolean;
+  lang: Lang;
+  intent: Intent;
+  providers: Providers;
+  googleError: boolean;
 }) {
   const zh = lang === "zh";
   const [email, setEmail] = useState("");
@@ -66,6 +75,10 @@ export function SignIn({ lang, intent, providers, googleError }: {
   const [google, setGoogle] = useState<"idle" | "opening" | "failed">(googleError ? "failed" : "idle");
   const { busy: pending, error, run, clear } = useAction();
   const busy = pending || google === "opening";
+  const googleOnly = providers.google && !providers.email;
+  const homeHref = zh ? "/" : "/en/";
+  const privacyHref = zh ? "/privacy/" : "/en/privacy/";
+
   useEffect(() => {
     if (!wait) return;
     const timer = window.setTimeout(() => setWait(wait - 1), 1000);
@@ -99,71 +112,172 @@ export function SignIn({ lang, intent, providers, googleError }: {
     }
   }
 
-  const heading = <>
-    <p className="eyebrow">DIANDIAN READING　/　{sent ? "02" : "01"}</p>
-    <h1 className="h3"><span className="ink-accent">
-      {sent ? (zh ? "查看邮箱" : "Check your inbox") : (zh ? "登录点点读书" : "Sign in to diandianreading")}
-    </span></h1>
-  </>;
-  const privacy = <a className="ac-link" href={zh ? "/privacy/" : "/en/privacy/"} target="_blank" rel="noreferrer">
-    {zh ? "隐私政策" : "Privacy policy"} ↗
-  </a>;
-  if (!providers.email && !providers.google) return <section className="ac-paper ac-auth">
-    {heading}
-    <p className="ac-copy" role="status">{zh ? "暂未开放网页登录，请稍后再试。" : "Web sign-in is currently unavailable. Please try again later."}</p>
-    <a className="ac-link" href={zh ? "/" : "/en/"}>{zh ? "返回首页" : "Back to home"}</a>
-    {privacy}
-  </section>;
-
-  return <section className="ac-paper ac-auth">
-    {heading}
-    <p className="ac-copy" role="status">{signInCopy(intent, lang, sent)}</p>
-    {google === "failed" && <div role="alert" className="ac-error">{providers.email
-      ? (zh ? "Google 登录未完成。你也可以使用已验证的邮箱登录。" : "Google sign-in didn’t finish. You can also sign in with a verified email address.")
-      : (zh ? "Google 登录未完成，请重试。" : "Google sign-in didn’t finish. Please try again.")}</div>}
-    {providers.email && <form method="post" onSubmit={event => { event.preventDefault(); if (!busy) void run(sent ? verify : send); }}>
-      <label>{zh ? "邮箱地址" : "Email address"}
-        <input name="email" type="email" autoComplete="email" maxLength={254} placeholder="name@example.com" required
-          value={email} readOnly={sent || busy} onChange={event => setEmail(event.target.value)} />
-      </label>
-      {sent && <>
-        <div className="ac-row">
-          <button className="ac-link" type="button" disabled={busy} onClick={() => {
-            clear(); setSent(false); setCode("");
-          }}>{zh ? "更换邮箱" : "Change email"}</button>
-          <button className="ac-link" name="resend" type="button" disabled={busy || wait > 0} onClick={() => void run(send)}>
-            {wait ? (zh ? wait + " 秒后可重发" : "Resend in " + wait + "s") : zh ? "重新发送" : "Resend code"}
-          </button>
+  return (
+    <div className="ac-solo-wrap">
+      <section className="ac-solo-card">
+        <div className="ac-solo-head">
+          <div className="ac-solo-mark">
+            <img src="/favicon.png" alt="" width={40} height={40} />
+          </div>
+          <h1 className="ac-solo-title">
+            {sent
+              ? (zh ? "输入邮箱验证码" : "Check your inbox")
+              : intent.page === "authorize"
+                ? (zh ? "登录以连接桌面端" : "Sign in for desktop")
+                : (zh ? "登录点点读书" : "Sign in to diandianreading")}
+          </h1>
+          <p className="ac-solo-sub" role="status">
+            {signInSubtitle(intent, lang, sent, googleOnly)}
+          </p>
         </div>
-        <label>{zh ? "六位验证码" : "6-digit code"}
-          <input name="code" autoFocus autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" required
-            value={code} maxLength={6} onChange={event => setCode(event.target.value.replace(/\D/g, ""))} />
-        </label>
-      </>}
-      <Problem lang={lang} error={error} context="login" />
-      <button className="btn" name={sent ? "verify" : "send-code"} type="submit" disabled={busy}>
-        {busy && google !== "opening" ? (zh ? "正在处理…" : "One moment…")
-          : sent ? (zh ? "验证并登录" : "Verify and sign in") : (zh ? "获取邮箱验证码" : "Send code")}
-      </button>
-    </form>}
-    {providers.google && !sent && <>
-      {providers.email && <div className="ac-or">{zh ? "或" : "or"}</div>}
-      <button type="button" name="google" className="btn btn-ghost ac-google" disabled={busy} onClick={() => void run(startGoogle)}>
-        <GoogleIcon />
-        {google === "opening" ? (zh ? "正在前往 Google…" : "Opening Google…") : (zh ? "使用 Google 登录" : "Sign in with Google")}
-      </button>
-    </>}
-    <p className="ac-note">{zh ? "首次登录会创建点点账号。网页登录与桌面端登录相互独立，登录不会上传本地书库和笔记。"
-      : "Your first sign-in creates an account. Web and desktop sessions are separate. Signing in won’t upload your books or notes."} {privacy}</p>
-  </section>;
+
+        {!providers.email && !providers.google ? (
+          <div className="ac-unavailable">
+            <p role="status">
+              {zh ? "暂未开放网页登录，请稍后再试。" : "Web sign-in is currently unavailable."}
+            </p>
+            <a className="btn btn-ghost" href={homeHref}>
+              {zh ? "返回首页" : "Back to home"}
+            </a>
+          </div>
+        ) : (
+          <div className="ac-solo-body">
+            {google === "failed" && (
+              <div role="alert" className="ac-error">
+                <span>
+                  {providers.email
+                    ? (zh ? "Google 登录未完成，请重试或改用邮箱。" : "Google sign-in didn’t finish. Try again or use email.")
+                    : (zh ? "Google 登录未完成，请重试。" : "Google sign-in didn’t finish. Please try again.")}
+                </span>
+              </div>
+            )}
+
+            {providers.google && !sent && (
+              <button
+                type="button"
+                name="google"
+                className="ac-google-btn"
+                disabled={busy}
+                onClick={() => void run(startGoogle)}
+              >
+                <GoogleIcon />
+                <span>
+                  {google === "opening"
+                    ? (zh ? "正在前往 Google…" : "Opening Google…")
+                    : (zh ? "使用 Google 账号继续" : "Continue with Google")}
+                </span>
+              </button>
+            )}
+
+            {providers.google && providers.email && !sent && (
+              <div className="ac-or">{zh ? "或" : "or"}</div>
+            )}
+
+            {providers.email && (
+              <form
+                method="post"
+                className="ac-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!busy) void run(sent ? verify : send);
+                }}
+              >
+                <label className="ac-field">
+                  <span>{zh ? "邮箱地址" : "Email"}</span>
+                  <input
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    maxLength={254}
+                    placeholder="name@example.com"
+                    required
+                    value={email}
+                    readOnly={sent || busy}
+                    onChange={(event) => setEmail(event.target.value)}
+                  />
+                </label>
+                {sent && (
+                  <>
+                    <div className="ac-row">
+                      <button
+                        className="ac-link"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          clear();
+                          setSent(false);
+                          setCode("");
+                        }}
+                      >
+                        {zh ? "更换邮箱" : "Change email"}
+                      </button>
+                      <button
+                        className="ac-link"
+                        name="resend"
+                        type="button"
+                        disabled={busy || wait > 0}
+                        onClick={() => void run(send)}
+                      >
+                        {wait
+                          ? (zh ? `${wait} 秒后重发` : `Resend in ${wait}s`)
+                          : (zh ? "重新发送" : "Resend code")}
+                      </button>
+                    </div>
+                    <label className="ac-field">
+                      <span>{zh ? "六位验证码" : "6-digit code"}</span>
+                      <input
+                        name="code"
+                        autoFocus
+                        autoComplete="one-time-code"
+                        inputMode="numeric"
+                        pattern="[0-9]{6}"
+                        placeholder="000000"
+                        required
+                        value={code}
+                        maxLength={6}
+                        onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
+                      />
+                    </label>
+                  </>
+                )}
+                <Problem lang={lang} error={error} context="login" />
+                <button className="btn ac-submit" name={sent ? "verify" : "send-code"} type="submit" disabled={busy}>
+                  {busy && google !== "opening"
+                    ? (zh ? "正在处理…" : "One moment…")
+                    : sent
+                      ? (zh ? "验证并登录" : "Verify and sign in")
+                      : (zh ? "获取验证码" : "Continue with email")}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        <p className="ac-solo-legal">
+          {zh ? "本地书库与笔记不会上传 · " : "Local books and notes stay on your device · "}
+          <a href={privacyHref} target="_blank" rel="noreferrer">
+            {zh ? "隐私政策" : "Privacy"}
+          </a>
+        </p>
+      </section>
+
+      <a className="ac-solo-back" href={homeHref}>
+        ← {zh ? "返回点点读书首页" : "Back to diandianreading"}
+      </a>
+    </div>
+  );
 }
 
 export function Authorize({ lang, session, requestId, switchUrl }: {
-  lang: Lang; session: Session; requestId: string; switchUrl: string;
+  lang: Lang;
+  session: Session;
+  requestId: string;
+  switchUrl: string;
 }) {
   const zh = lang === "zh";
   const { busy, error, run } = useAction();
   const [finished, setFinished] = useState(false);
+
   const load = useCallback(async (signal: AbortSignal) => {
     const result = await api.authorization(requestId, signal);
     if (typeof result?.platform !== "string" || !Object.hasOwn(systems, result.platform)) throw new ApiError(400);
@@ -178,32 +292,99 @@ export function Authorize({ lang, session, requestId, switchUrl }: {
     location.replace(url);
   }
 
-  return <section className="ac-paper ac-auth">
-    <p className="eyebrow">DIANDIAN READING　/　DESKTOP</p>
-    <h1 className="h3"><span className="ink-accent">{titles.authorize[lang]}</span></h1>
-    <Resource lang={lang} load={load} authorize>{system => <>
-      <dl className="ac-details">
-        <div><dt>{zh ? "当前账号" : "Account"}</dt><dd><bdi>{session.user.email}</bdi></dd></div>
-        <div><dt>{zh ? "登录设备" : "Device"}</dt><dd>{zh ? "点点读书桌面端" : "diandianreading"} · {system}</dd></div>
-      </dl>
-      <p className="ac-copy">{zh ? "允许后，这台设备可以使用你的点点账号、书豆和书房投稿功能。"
-        : "This device will be able to use your account, spend your beans and submit rooms."}</p>
-      <p className="ac-warning">{zh ? "请确认你刚刚在这台电脑上发起了登录。如果没有，请拒绝授权。"
-        : "Only allow this if you started sign-in on this computer. Otherwise, deny the request."}</p>
-      <Problem lang={lang} error={error} context="authorize" />
-      {finished ? <p role="status">{zh ? "正在返回桌面端…" : "Returning to the app…"}</p> : <>
-        <div className="ac-choice">
-          <button name="deny" className="btn btn-ghost" disabled={busy} onClick={() => void run(() => decide("deny"))}>
-            {zh ? "拒绝" : "Deny"}
-          </button>
-          <button name="allow" className="btn" disabled={busy} onClick={() => void run(() => decide("allow"))}>
-            {zh ? "允许登录" : "Allow sign-in"}
-          </button>
+  return (
+    <div className="ac-solo-wrap">
+      <section className="ac-solo-card is-wide">
+        <div className="ac-solo-head">
+          <div className="ac-handshake" aria-hidden="true">
+            <span className="ac-handshake-node is-app">
+              <img src="/favicon.png" alt="" width={28} height={28} />
+            </span>
+            <span className="ac-handshake-bridge">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="ac-handshake-node">
+              <LaptopIcon size={20} />
+            </span>
+          </div>
+          <h1 className="ac-solo-title">{titles.authorize[lang]}</h1>
         </div>
-        <button name="switch-account" className="ac-link" disabled={busy} onClick={() => void run(() => signOut(session, switchUrl))}>
-          {zh ? "切换账号" : "Switch account"}
-        </button>
-      </>}
-    </>}</Resource>
-  </section>;
+
+        <Resource lang={lang} load={load} authorize>
+          {(system) => (
+            <>
+              <p className="ac-solo-sub">
+                {zh
+                  ? `允许本机的点点读书桌面端（${system}）登录以下账号？`
+                  : `Allow the diandianreading desktop app (${system}) to sign in as:`}
+              </p>
+
+              <div className="ac-identity-strip">
+                <div className="ac-identity-left">
+                  <span className="ac-avatar-sm" aria-hidden="true">
+                    {avatarInitial(session.user.email)}
+                    <i className="ac-online-dot" />
+                  </span>
+                  <div className="ac-identity-text">
+                    <strong>{displayHandle(session.user.email)}</strong>
+                    <span className="ac-identity-email"><bdi>{session.user.email}</bdi></span>
+                  </div>
+                </div>
+                <button
+                  name="switch-account"
+                  type="button"
+                  className="ac-link"
+                  disabled={busy}
+                  onClick={() => void run(() => signOut(session, switchUrl))}
+                >
+                  {zh ? "切换账号" : "Switch"}
+                </button>
+              </div>
+
+              <div className="ac-auth-summary">
+                <ShieldIcon size={15} />
+                <span>
+                  {zh
+                    ? "授权后可使用官方 AI 与书豆余额；不会上传本地书库、笔记或自带密钥。如非本人发起请点击拒绝。"
+                    : "Grants access to hosted AI and beans. Local books and keys never leave your device."}
+                </span>
+              </div>
+
+              <Problem lang={lang} error={error} context="authorize" />
+
+              {finished ? (
+                <div className="ac-finished" role="status">
+                  <span className="ac-spinner" aria-hidden="true" />
+                  <span>{zh ? "已授权，正在返回桌面端…" : "Authorized. Returning to the app…"}</span>
+                </div>
+              ) : (
+                <div className="ac-choice">
+                  <button
+                    name="deny"
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() => void run(() => decide("deny"))}
+                  >
+                    {zh ? "拒绝" : "Deny"}
+                  </button>
+                  <button
+                    name="allow"
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => void run(() => decide("allow"))}
+                  >
+                    {zh ? "允许登录" : "Allow sign-in"}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </Resource>
+      </section>
+    </div>
+  );
 }

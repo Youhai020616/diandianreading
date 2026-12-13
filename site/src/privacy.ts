@@ -42,7 +42,7 @@ export const PRIVACY_COPY: Record<Lang, PrivacyCopy> = {
         title: "使用联网功能时",
         paragraphs: [
           "只有在你主动使用联网功能时，相关内容才会发往对应服务。在线翻译会将待译文字发给所选服务。使用自带密钥的 AI 伴读时，你配置的模型服务可能收到页面正文、划线、草稿和写作偏好等上下文。",
-          "使用官方 AI 时，点点和模型服务会收到你本轮确认发送的文字。点点还会处理所选模型和书豆上限，并保留书豆收支记录供你核对。确认投稿书房后，点点会收到作品图片、署名、来源和许可声明，作品发布后这些信息会公开。",
+          "使用官方 AI 时，点点和模型服务会收到你本轮确认发送的文字。点点还会处理所选模型和书豆上限，并保留书豆收支记录供你核对。",
         ],
       },
       {
@@ -85,7 +85,7 @@ export const PRIVACY_COPY: Record<Lang, PrivacyCopy> = {
         title: "When you use online features",
         paragraphs: [
           "Local content is sent to a service only when you choose to use a connected feature. Online translation sends the text to your chosen provider. If you use your own AI key, the provider you configure may receive context such as page text, highlights, drafts and writing preferences.",
-          "For hosted AI, diandianreading and the model provider receive the text you confirm for that turn. We also process your model choice and spending limit and keep a record of bean transactions for your review. When you submit a room, we receive its images, credits, sources and license statement. These become public when the room is published.",
+          "For hosted AI, diandianreading and the model provider receive the text you confirm for that turn. We also process your model choice and spending limit and keep a record of bean transactions for your review.",
         ],
       },
       {

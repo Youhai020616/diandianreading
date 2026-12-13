@@ -6,12 +6,6 @@
     { "source": "/creator/", "destination": "/account/", "permanent": false },
     { "source": "/creator/index.html", "destination": "/account/", "permanent": false }
   ],
-  "rewrites": [
-    { "source": "/market/:roomId", "destination": "/market/index.html" },
-    { "source": "/market/:roomId/", "destination": "/market/index.html" },
-    { "source": "/en/market/:roomId", "destination": "/en/market/index.html" },
-    { "source": "/en/market/:roomId/", "destination": "/en/market/index.html" }
-  ],
   "headers": [
     {
       "source": "/assets/(.*)",
